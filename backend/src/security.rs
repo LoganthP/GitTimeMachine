@@ -36,13 +36,19 @@ pub async fn guard(State(app): State<Shared>, req: Request, next: Next) -> Respo
 fn refuse(app: &crate::App, req: &Request, api: bool) -> Option<AppError> {
     let h = |n: header::HeaderName| req.headers().get(n).and_then(|v| v.to_str().ok()).map(str::to_lowercase);
     let host = h(header::HOST).unwrap_or_default();
-    if !app.cfg.allowed_hosts.iter().any(|a| a == hostname(&host)) {
+    if !app.cfg.allowed_hosts.iter().any(|a| a == "*" || a == hostname(&host)) {
         return Some(AppError::denied("This host name is not allowed.").hint("Open http://localhost:8083, or add the name to GTM_ALLOWED_HOSTS."));
     }
     if !api { return None; }
     let write = !matches!(*req.method(), Method::GET | Method::HEAD);
     let foreign = h(header::ORIGIN).is_some_and(|o| o.split("://").nth(1) != Some(&host));
-    if write && (req.headers().get("x-gtm-request").is_none() || foreign) {
+    if app.cfg.read_only && write {
+        // These two change nothing that lasts: one notes that a repository was looked at, the other counts chosen commits.
+        let p = req.uri().path();
+        let harmless = p.starts_with("/api/repos/") && (p.ends_with("/open") || p.ends_with("/group"));
+        if !harmless { return Some(AppError::denied("This is an online demo, so nothing can be saved, added or restored here.").hint("Run GitTimeMachine on your own computer to use it with your repositories.")); }
+    }
+    if write && !app.cfg.read_only && (req.headers().get("x-gtm-request").is_none() || foreign) {
         return Some(AppError::denied("This request did not come from the GitTimeMachine page.").hint("API clients must send the header X-GTM-Request: 1."));
     }
     if req.uri().path() != "/api/health" && !app.limiter.allow() {

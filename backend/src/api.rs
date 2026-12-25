@@ -64,7 +64,7 @@ async fn config(State(app): State<Shared>) -> Res {
     let c = &app.cfg;
     let (a, b, d) = git2::Version::get().libgit2_version();
     let libgit2 = format!("{a}.{b}.{d}");
-    Ok(Json(json!({"version": env!("CARGO_PKG_VERSION"), "allow_worktree_restore": c.allow_worktree_restore, "allow_clone": c.allow_clone, "trusted_git_hosts": c.trusted_git_hosts,
+    Ok(Json(json!({"version": env!("CARGO_PKG_VERSION"), "allow_worktree_restore": c.allow_worktree_restore, "allow_clone": c.allow_clone && !c.read_only, "read_only": c.read_only, "trusted_git_hosts": c.trusted_git_hosts,
         "max_clone_mb": c.max_clone_mb, "max_upload_mb": c.max_upload_mb, "max_recover_mb": c.max_recover_mb, "sample": c.sample_bundle.is_file(),
         "libgit2": libgit2})))
 }

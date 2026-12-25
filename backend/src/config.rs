@@ -18,6 +18,8 @@ pub struct Config {
     pub max_upload_mb: u64,
     pub max_recover_mb: u64,
     pub rate_per_10s: u32,
+    /// For a public demo: everything can be looked at, nothing can be added, changed or written.
+    pub read_only: bool,
 }
 
 fn var(k: &str, d: &str) -> String { env::var(k).ok().filter(|v| !v.trim().is_empty()).unwrap_or_else(|| d.into()) }
@@ -45,6 +47,7 @@ impl Config {
             max_upload_mb: num("GTM_MAX_UPLOAD_MB", 512),
             max_recover_mb: num("GTM_MAX_RECOVER_MB", 256),
             rate_per_10s: num("GTM_RATE_LIMIT_PER_10S", 600) as u32,
+            read_only: flag("GTM_READ_ONLY", false),
         }
     }
 

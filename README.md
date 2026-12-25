@@ -79,6 +79,7 @@ Press **Ctrl K** anywhere to find repositories, commits, branches, files, delete
 
 ## Documentation
 
+- [Online demo on Vercel](docs/VERCEL.md)
 - [Configuration](docs/CONFIGURATION.md), [Troubleshooting](docs/TROUBLESHOOTING.md)
 - [Advanced features](docs/ADVANCED_FEATURES.md), [Known limitations](docs/KNOWN_LIMITATIONS.md)
 - [Recovery safety](docs/RECOVERY.md), [Security](docs/SECURITY.md), [Git support](docs/GIT_SUPPORT.md)

@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
+    "build:vercel": "npm run build && node vercel-pages.mjs",
     "test": "vitest run"
   },
   "dependencies": {

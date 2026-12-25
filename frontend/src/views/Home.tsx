@@ -28,7 +28,7 @@ function Hero({ repo }: { repo?: Repo }) {
   if (!repo) return null;
   return <button className="group relative aspect-square w-full max-w-[min(340px,38vh)] justify-self-center" title={`Watch ${repo.name} grow`} onClick={() => go(to(repo.id, "theater"))}><canvas ref={ref} aria-label={R ? `${repo.name}: ${countAt(R, R.n - 1)} files as growth rings` : repo.name} className="absolute inset-0 h-full w-full" /><span className="absolute inset-x-0 -bottom-2 text-center text-dim group-hover:text-cyan">{repo.name}, watch it grow</span></button>;
 }
-function Entry({ r, remove, i }: { r: Repo; remove: () => void; i: number }) {
+function Entry({ r, remove, i }: { r: Repo; remove?: () => void; i: number }) {
   const c = useGet<Card>(r.version > 0 ? `/repos/${r.id}/card` : null), d = c.data, top = Math.max(1, ...(d?.bins ?? []));
   const flags = !d ? [] : [d.stale && "New commits since it was read", d.shallow && "Shallow clone", d.detached && "Detached HEAD"].filter((x): x is string => !!x);
   return (
@@ -36,7 +36,7 @@ function Entry({ r, remove, i }: { r: Repo; remove: () => void; i: number }) {
       <button className="min-w-0 text-left" onClick={() => go(to(r.id, "overview"))}><span className="block truncate text-[19px] font-light transition-colors group-hover:text-cyan">{r.name}</span><span className="block truncate text-dim">{SOURCE[r.source]}, {r.location}</span>
         {d ? <span className="mt-1 block truncate text-dim"><span className="text-text">{plural(d.commits, "commit")}</span>, {plural(d.branches, "branch", "branches")}{d.remote_branches > 0 && ` and ${d.remote_branches} remote`}, {plural(d.people, "person", "people")}{d.tags > 0 && `, ${plural(d.tags, "tag")}`}</span> : <span className={`mt-1 block ${r.status === "failed" ? "text-red" : "text-dim"}`}>{r.status === "failed" ? `Reading failed: ${r.error}` : r.status === "indexing" ? "Being read now" : r.version ? " " : "Not read yet"}</span>}</button>
       <div className="min-w-0 max-md:hidden">{d && d.commits > 0 && <><svg viewBox="0 0 192 30" className="h-8 w-full" preserveAspectRatio="none" aria-hidden>{d.bins.map((b, k) => <rect key={k} x={k * 4} width={3} rx={0.6} y={30 - (b ? 3 + (b / top) * 27 : 1)} height={b ? 3 + (b / top) * 27 : 1} fill={b ? `color-mix(in srgb, var(--cyan) ${Math.round((k / 47) * 100)}%, var(--indigo))` : "var(--line)"} />)}</svg><p className="flex justify-between text-[12px] text-dim"><span>{date(d.first)}</span><span>{date(d.last)}</span></p></>}</div>
-      <div className="flex items-center gap-2 text-dim">{d && <span className="flex items-center gap-1.5 max-lg:sr-only" title={flags.join(". ") || "Up to date and complete"}>{flags.length ? <><TriangleAlert size={15} className="text-amber" />{flags[0]}</> : <><Check size={15} className="text-green" />Up to date</>}</span>}<button className="btn quiet" onClick={remove}>Remove</button></div>
+      <div className="flex items-center gap-2 text-dim">{d && <span className="flex items-center gap-1.5 max-lg:sr-only" title={flags.join(". ") || "Up to date and complete"}>{flags.length ? <><TriangleAlert size={15} className="text-amber" />{flags[0]}</> : <><Check size={15} className="text-green" />Up to date</>}</span>}{remove && <button className="btn quiet" onClick={remove}>Remove</button>}</div>
     </motion.li>
   );
 }
@@ -64,8 +64,9 @@ export function Home() {
       {(job || err) && <div className="well rounded-xl p-5" data-testid="job">{job ? <JobProgress key={job} id={job} done={finish} /> : err && <Problem error={err} />}{job && <button className="link mt-2" onClick={() => setJob(null)}>Close this and let it run</button>}</div>}
       <Section title="Repositories" side={(repos.data?.length ?? 0) > 5 && <input className="field w-56" type="search" aria-label="Find a repository" placeholder="Find a repository" value={find} onChange={(e) => setFind(e.target.value)} />}>
         {repos.error ? <Problem error={repos.error} retry={() => repos.refetch()} /> : !repos.data ? <Skeleton rows={4} h={30} /> : !some ? <div className="well rounded-xl"><Empty>No repositories yet. Import one from your mounted folder, clone one, or take the tour with the sample project.</Empty></div>
-          : <ul data-testid="repos">{list.map((r, i) => <Entry key={r.id} r={r} i={i} remove={() => setGone(r)} />)}{!list.length && <Empty>No repository has that name.</Empty>}</ul>}
+          : <ul data-testid="repos">{list.map((r, i) => <Entry key={r.id} r={r} i={i} remove={cfg.data?.read_only ? undefined : () => setGone(r)} />)}{!list.length && <Empty>No repository has that name.</Empty>}</ul>}
       </Section>
+      {cfg.data?.read_only ? <div className="well rounded-xl p-5" data-testid="demo"><h2>This is an online demo</h2><p className="mt-1 max-w-[70ch] text-dim">Look at everything as much as you like. Nothing you do is saved, and repositories cannot be added here. For your own, run GitTimeMachine on your computer.</p></div> :
       <div className="grid gap-x-8 gap-y-6 lg:grid-cols-3">
         <Section title="From your mounted folder" side={<button className="btn quiet" onClick={() => found.refetch()}><RefreshCw size={14} className={found.isFetching ? "animate-spin" : ""} />Rescan</button>}>
           {found.error ? <Problem error={found.error} /> : !found.data ? <Skeleton rows={3} /> : fresh.length ? <ul className="max-h-96 overflow-auto">{fresh.map((f) => <li key={f.key} className="flex items-center gap-3 border-t border-edge py-2"><span className="min-w-0 flex-1"><span className="block truncate">{f.name}</span><span className="block truncate text-[12.5px] text-dim">{f.location}{f.bare && ", bare"}</span></span><button className="btn" disabled={!!busy || !!job} onClick={() => start(f.key, () => post("/repos", { key: f.key }))}>{busy === f.key && <Spinner />}Import</button></li>)}</ul>
@@ -78,7 +79,7 @@ export function Home() {
             <button className="btn main" disabled={!!busy || !!job || !url}>{busy === "clone" && <Spinner />}Clone</button><p className="text-dim">HTTPS only, up to {cfg.data ? bytes(cfg.data.max_clone_mb * 1048576) : "the limit"}. Submodules are not fetched.</p></form>}</Section>
         <Section title="From a file"><p className="mb-3 text-dim">A Git bundle carries the full history in one file. Make one with <span className="hash text-text">git bundle create project.bundle --all</span>. A ZIP of source code has no history; choose one and you will be told what it does contain.</p>
           <input ref={file} type="file" className="sr-only" tabIndex={-1} aria-label="Bundle or ZIP file" accept=".bundle,.zip" onChange={(e) => { const f = e.target.files?.[0]; if (f) start("upload", () => post(`/repos/upload?name=${encodeURIComponent(f.name)}`, f)); e.target.value = ""; }} /><button className="btn" disabled={!!busy || !!job} onClick={() => file.current?.click()}>{busy === "upload" && <Spinner />}Choose a bundle or ZIP</button></Section>
-      </div>
+      </div>}
       {gone && <Modal title={`Remove ${gone.name}?`} close={() => setGone(null)}><Removal r={gone} close={() => setGone(null)} /></Modal>}
     </div>
   );

@@ -869,3 +869,17 @@ async fn the_site_opens_on_the_landing_page() {
     let old = env_with(|c| { std::fs::create_dir_all(&c.web_dir).unwrap(); std::fs::write(c.web_dir.join("index.html"), "the app").unwrap(); });
     assert_eq!(String::from_utf8_lossy(&old.send("GET", "/", vec![], &[("host", "localhost")]).await.1), "the app");
 }
+
+#[tokio::test]
+async fn an_online_demo_shows_everything_and_changes_nothing() {
+    let seeded = env_with(|_| {}); let r = sample(&seeded.repos().join("orrery")); let id = seeded.import("orrery").await;
+    let mut c = seeded.app.cfg.clone(); c.read_only = true; c.allowed_hosts = vec!["*".into()];
+    let e = Env { app: App::new(c).unwrap(), dir: tempfile::tempdir().unwrap() }; let site = [("host", "gittime.vercel.app"), ("origin", "https://gittime.vercel.app"), ("x-gtm-request", "1"), ("content-type", "application/json")];
+    assert!(r.exists());
+    let (s, b) = e.send("GET", &format!("/api/repos/{id}/overview"), vec![], &site).await; assert_eq!(s, 200, "{}", String::from_utf8_lossy(&b));
+    assert_eq!(e.send("POST", &format!("/api/repos/{id}/open"), b"{}".to_vec(), &site).await.0, 200);
+    for (m, p) in [("POST", "/api/repos/clone".to_string()), ("POST", "/api/repos".into()), ("POST", "/api/repos/sample".into()), ("POST", "/api/repos/upload?name=a".into()), ("POST", "/api/storage/clear".into()), ("POST", "/api/recovery/execute".into()),
+        ("POST", format!("/api/repos/{id}/recovery/plan")), ("POST", format!("/api/repos/{id}/capsules")), ("POST", format!("/api/repos/{id}/saved")), ("POST", format!("/api/repos/{id}/identities")), ("POST", format!("/api/repos/{id}/refresh")), ("POST", format!("/api/repos/{id}/reindex")), ("DELETE", format!("/api/repos/{id}"))] {
+        let (s, b) = e.send(m, &p, b"{}".to_vec(), &site).await; assert_eq!(s, 403, "{m} {p}"); assert!(String::from_utf8_lossy(&b).contains("online demo"), "{m} {p}");
+    }
+}

@@ -1,0 +1,3 @@
+# Public repositories to show in the online demo beside the sample, one HTTPS address per line.
+# They are cloned while the image is built. Everyone who opens the demo can see them.
+# https://github.com/OWNER/REPOSITORY

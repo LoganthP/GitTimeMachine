@@ -1,0 +1,16 @@
+# Not needed online. The Dockerfile and compose file here are for running on your own computer.
+/Dockerfile
+/docker-compose*.yml
+/docker
+/docs
+/e2e
+/repos
+/recovered
+/sample
+/_to_delete
+/backend/target
+/backend/tests
+/frontend/dist
+node_modules
+.env
+.env.*

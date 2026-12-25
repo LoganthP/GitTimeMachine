@@ -5,7 +5,7 @@ use serde::Deserialize;
 use std::{io::{BufRead, BufReader, Read, Write}, path::{Path, PathBuf}, sync::{atomic::Ordering::Relaxed, Arc}};
 use zeroize::Zeroizing;
 
-#[derive(Deserialize)]
+#[derive(Default, Deserialize)]
 pub struct Creds { #[serde(default)] pub username: Option<String>, #[serde(default)] pub token: Option<Zeroizing<String>> }
 
 fn fetch_options<'a>(app: &'a App, job: &'a Job, creds: &'a Creds, host: &'a str, proxy: &str) -> FetchOptions<'a> {

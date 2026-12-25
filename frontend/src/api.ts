@@ -40,7 +40,7 @@ export function useGet<T>(url: string | null, opts: Partial<UseQueryOptions<T, A
 export interface Repo { id: string; name: string; source: string; origin: string | null; added_at: number; opened_at: number; indexed_at: number | null; status: string; error: string | null; version: number; location: string; job: string | null }
 export interface Found { key: string; name: string; location: string; bare: boolean; registered: string | null }
 export interface Job { id: string; kind: string; phase: string; status: "running" | "done" | "failed" | "cancelled"; done: number; total: number; repo: string | null; error: string | null; hint: string | null }
-export interface Config { version: string; allow_worktree_restore: boolean; allow_clone: boolean; trusted_git_hosts: string[]; max_clone_mb: number; max_upload_mb: number; max_recover_mb: number; sample: boolean; libgit2: string }
+export interface Config { version: string; allow_worktree_restore: boolean; allow_clone: boolean; read_only: boolean; trusted_git_hosts: string[]; max_clone_mb: number; max_upload_mb: number; max_recover_mb: number; sample: boolean; libgit2: string }
 export interface Commit { seq: number; oid: string; parents: string[]; author: string; email: string; time: number; date: string; summary: string; files: number; adds: number; dels: number; merge: boolean }
 export interface Change { path: string; old_path: string | null; status: string; adds: number; dels: number; binary: boolean }
 export interface RefName { name: string; kind: "branch" | "remote" | "tag" }
