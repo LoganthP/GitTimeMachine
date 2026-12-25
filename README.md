@@ -594,10 +594,6 @@ More in [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md). What has not been te
 
 **GitTimeMachine** · Travel through the evolution of code
 
-<a href="https://gittimemachine.vercel.app"><img src="https://img.shields.io/badge/Live_site-1593A8?style=for-the-badge&logo=vercel&logoColor=white" alt="Live site"/></a>
-<a href="https://github.com/LoganthP"><img src="https://img.shields.io/badge/GitHub-LoganthP-181717?style=for-the-badge&logo=github&logoColor=white" alt="GitHub"/></a>
-<a href="https://www.linkedin.com/in/loganth-p-158667280/"><img src="https://img.shields.io/badge/LinkedIn-Loganth_P-0A66C2?style=for-the-badge" alt="LinkedIn"/></a>
-
 Made by [Loganth P](https://github.com/LoganthP)
 
 <sub>If GitTimeMachine helped you understand a project, a ⭐ is much appreciated.</sub>
