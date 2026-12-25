@@ -19,7 +19,7 @@ pub struct RepoRow {
 pub struct Found { pub key: String, pub name: String, pub location: String, pub bare: bool, pub registered: Option<String> }
 
 pub fn random_id() -> String { hex::encode(rand::rng().random::<[u8; 12]>()) }
-fn path_id(p: &Path) -> String { hex::encode(&Sha256::digest(p.as_os_str().as_encoded_bytes())[..8]) }
+pub fn path_id(p: &Path) -> String { hex::encode(&Sha256::digest(p.as_os_str().as_encoded_bytes())[..8]) }
 
 fn from_row(r: &Row) -> rusqlite::Result<RepoRow> {
     Ok(RepoRow {

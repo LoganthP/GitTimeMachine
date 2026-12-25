@@ -1,4 +1,4 @@
-# An online demo on Vercel
+# The online version on Vercel
 
 `vercel.json` deploys this repository as one Vercel project with two services.
 
@@ -9,15 +9,37 @@
 
 There are no bindings. The browser calls `/api` itself, and neither service calls the other.
 
-## It is a demo, not your own copy
+## How it keeps your repositories
 
-Vercel starts and stops copies of the backend as it likes, and each has a disk of its own that is wiped. The app keeps its database and clones on disk. So online it runs with `GTM_READ_ONLY=true`:
+Vercel starts and stops copies of the backend as it likes, and each has a disk of its own that is wiped. So nothing is entrusted to the server:
 
-- The sample project is indexed while the image is built, so all copies show the same.
-- Everything can be looked at. Cloning, importing, saving notes, restoring files and removing are refused with a message.
-- There is no login. Whoever has the address can look.
+| What | Where it is kept |
+|---|---|
+| The list of your repositories | A cookie in your browser |
+| Files you upload | Your browser (IndexedDB). Of a ZIP, only its `.git` part or its bundle is sent and kept |
+| Notes, saved places, investigations, storyboards, capsules | Your browser (local storage) |
 
-To show public repositories of yours too, add their addresses to `backend/demo/repositories.txt`. An address that cannot be reached is left out and does not stop the build. The answer to one request may be at most 4.5 MB on Vercel, so choose small ones.
+When a copy of the server is asked for a repository it does not have, it clones it again first, or your browser sends the file again. That can take a few seconds. Clearing the site's data in the browser clears the list. Another browser or computer starts with an empty list.
+
+There is no login. Every visitor has a list of their own and cannot open what is on someone else's.
+
+## Limits
+
+| | Online | On your own computer |
+|---|---|---|
+| Clone | Public repositories, up to 120 MB | Private ones too, up to `GTM_MAX_CLONE_MB` |
+| Upload | Up to 60 MB of history | Up to `GTM_MAX_UPLOAD_MB` |
+| Repositories in the list | 10 | No limit |
+| Recovered files | Download | Download, or write to a folder |
+| Mounted folder, merging identities, clearing the storage | No | Yes |
+
+Tokens are refused online on purpose. Never enter one on a public website.
+
+The limits are set in `backend/Dockerfile.vercel`. A copy has about 500 MB of disk, so do not raise them much.
+
+To show some repositories to everyone, add their addresses to `backend/demo/repositories.txt`. They are cloned while the image is built.
+
+`GTM_READ_ONLY=true` instead of `GTM_ONLINE=true` gives a demo in which nothing can be added.
 
 Your own computer still uses `docker compose`. None of this changes it.
 

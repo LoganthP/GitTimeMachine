@@ -2,11 +2,12 @@ import { useQueryClient } from "@tanstack/react-query";
 import { Check, Columns2, RefreshCw, TriangleAlert } from "lucide-react";
 import { motion } from "motion/react";
 import { useRef, useState } from "react";
-import { ApiError, del, get, post, useGet, type Commit, type Config, type Found, type Job, type Repo } from "../api";
+import { ApiError, del, get, post, upload, useGet, type Commit, type Config, type Found, type Job, type Repo } from "../api";
 import { bytes, date, num, plural } from "../format";
 import { useCanvas } from "../parts/canvas";
 import { Empty, JobProgress, Modal, Problem, Section, Skeleton, Spinner } from "../parts/ui";
 import { countAt, drawRings, rings, type Lives } from "../rings";
+import { forget } from "../online";
 import { go, say, still, to, touring, useRoute } from "../store";
 import { useEffect, useMemo } from "react";
 
@@ -51,43 +52,44 @@ export function Home() {
   const start = async (what: string, f: () => Promise<{ job: string }>) => { if (busy || job) return; setBusy(what); setErr(null); try { setJob((await f()).job); } catch (e) { setErr(e as ApiError); } finally { setBusy(""); setToken(""); } };
   const finish = (j: Job) => { qc.invalidateQueries(); if (j.status === "done" && j.repo) { setJob(null); if (after.current) { after.current = null; touring.set(0); go(to(j.repo, "time")); } else go(to(j.repo, "overview")); } else if (j.status === "cancelled") { setJob(null); say("Cancelled"); } };
   const tour = async () => { const s = repos.data?.find((r) => r.source === "sample"); if (s?.version) { touring.set(0); go(to(s.id, "time")); return; } after.current = "tour"; start("sample", () => post("/repos/sample")); };
-  const fresh = found.data?.filter((f) => !f.registered) ?? [], list = repos.data?.filter((r) => r.name.toLowerCase().includes(find.toLowerCase())) ?? [], some = !!repos.data?.length;
+  const fresh = found.data?.filter((f) => !f.registered) ?? [], list = repos.data?.filter((r) => r.name.toLowerCase().includes(find.toLowerCase())) ?? [], some = !!repos.data?.length, online = !!cfg.data?.online;
   const lead = repos.data?.find((r) => r.version > 0 && r.source !== "sample") ?? repos.data?.find((r) => r.version > 0);
   return (
     <div className="page space-y-8">
       <header className="grid items-center gap-8 lg:grid-cols-[1.25fr_1fr]">
         <div className="space-y-5"><h1 className="max-w-[15ch] !text-[clamp(34px,4.4vw,58px)] !font-extralight !leading-[1.02] !tracking-[-0.045em]">Travel through the evolution of code</h1>
-          <p className="max-w-[54ch] text-[16px] text-dim">Open a Git repository to replay its history, compare any two versions, and bring back files that were deleted. It runs on your own computer and sends your code nowhere.</p>
+          <p className="max-w-[54ch] text-[16px] text-dim">Open a Git repository to replay its history, compare any two versions, and bring back files that were deleted. {cfg.data?.online ? "Clone one from its address, or upload it as a file." : "It runs on your own computer and sends your code nowhere."}</p>
           {cfg.data?.sample && <div className="flex flex-wrap gap-2"><button className={`btn ${some ? "" : "main"}`} disabled={!!busy || !!job} onClick={tour}>Take the tour</button>{!repos.data?.some((r) => r.source === "sample") && <button className="btn" disabled={!!busy || !!job} onClick={() => start("sample", () => post("/repos/sample"))}>Open the sample repository</button>}{(repos.data?.length ?? 0) > 1 && <button className="btn" onClick={() => go("/pair")}><Columns2 size={15} />Compare two repositories</button>}</div>}</div>
         <Hero repo={lead} />
       </header>
       {(job || err) && <div className="well rounded-xl p-5" data-testid="job">{job ? <JobProgress key={job} id={job} done={finish} /> : err && <Problem error={err} />}{job && <button className="link mt-2" onClick={() => setJob(null)}>Close this and let it run</button>}</div>}
       <Section title="Repositories" side={(repos.data?.length ?? 0) > 5 && <input className="field w-56" type="search" aria-label="Find a repository" placeholder="Find a repository" value={find} onChange={(e) => setFind(e.target.value)} />}>
         {repos.error ? <Problem error={repos.error} retry={() => repos.refetch()} /> : !repos.data ? <Skeleton rows={4} h={30} /> : !some ? <div className="well rounded-xl"><Empty>No repositories yet. Import one from your mounted folder, clone one, or take the tour with the sample project.</Empty></div>
-          : <ul data-testid="repos">{list.map((r, i) => <Entry key={r.id} r={r} i={i} remove={cfg.data?.read_only ? undefined : () => setGone(r)} />)}{!list.length && <Empty>No repository has that name.</Empty>}</ul>}
+          : <ul data-testid="repos">{list.map((r, i) => <Entry key={r.id} r={r} i={i} remove={cfg.data?.read_only || (cfg.data?.online && r.source === "sample") ? undefined : () => setGone(r)} />)}{!list.length && <Empty>No repository has that name.</Empty>}</ul>}
       </Section>
       {cfg.data?.read_only ? <div className="well rounded-xl p-5" data-testid="demo"><h2>This is an online demo</h2><p className="mt-1 max-w-[70ch] text-dim">Look at everything as much as you like. Nothing you do is saved, and repositories cannot be added here. For your own, run GitTimeMachine on your computer.</p></div> :
-      <div className="grid gap-x-8 gap-y-6 lg:grid-cols-3">
-        <Section title="From your mounted folder" side={<button className="btn quiet" onClick={() => found.refetch()}><RefreshCw size={14} className={found.isFetching ? "animate-spin" : ""} />Rescan</button>}>
+      <div className={`grid gap-x-8 gap-y-6 ${online ? "lg:grid-cols-2" : "lg:grid-cols-3"}`}>
+        {!online && <Section title="From your mounted folder" side={<button className="btn quiet" onClick={() => found.refetch()}><RefreshCw size={14} className={found.isFetching ? "animate-spin" : ""} />Rescan</button>}>
           {found.error ? <Problem error={found.error} /> : !found.data ? <Skeleton rows={3} /> : fresh.length ? <ul className="max-h-96 overflow-auto">{fresh.map((f) => <li key={f.key} className="flex items-center gap-3 border-t border-edge py-2"><span className="min-w-0 flex-1"><span className="block truncate">{f.name}</span><span className="block truncate text-[12.5px] text-dim">{f.location}{f.bare && ", bare"}</span></span><button className="btn" disabled={!!busy || !!job} onClick={() => start(f.key, () => post("/repos", { key: f.key }))}>{busy === f.key && <Spinner />}Import</button></li>)}</ul>
-            : <p className="text-dim">{found.data.length ? "Every repository found there is already in the list." : "No repositories found. Set GTM_REPOS_DIR in .env to the folder that holds your repositories, then restart. Folders are searched four levels deep."}</p>}</Section>
+            : <p className="text-dim">{found.data.length ? "Every repository found there is already in the list." : "No repositories found. Set GTM_REPOS_DIR in .env to the folder that holds your repositories, then restart. Folders are searched four levels deep."}</p>}</Section>}
         <Section title="From a Git server">
           {cfg.data && !cfg.data.allow_clone ? <p className="text-dim">Cloning is switched off on this server.</p> : <form className="space-y-3" onSubmit={(e) => { e.preventDefault(); start("clone", () => post("/repos/clone", { url, ...(priv ? { username: user, token } : {}) })); }}>
             <input className="field w-full" required type="url" aria-label="Repository address" placeholder="https://github.com/owner/project.git" value={url} onChange={(e) => setUrl(e.target.value)} />
-            <label className="flex items-center gap-2"><input type="checkbox" className="size-4 accent-(--cyan)" checked={priv} onChange={(e) => { setPriv(e.target.checked); setToken(""); }} />This repository is private</label>
+            {!online && <label className="flex items-center gap-2"><input type="checkbox" className="size-4 accent-(--cyan)" checked={priv} onChange={(e) => { setPriv(e.target.checked); setToken(""); }} />This repository is private</label>}
             {priv && <div className="space-y-2"><input className="field w-full" aria-label="User name" placeholder="User name (optional for GitHub tokens)" autoComplete="off" value={user} onChange={(e) => setUser(e.target.value)} /><input className="field w-full" type="password" required aria-label="Access token" placeholder="Access token" autoComplete="off" value={token} onChange={(e) => setToken(e.target.value)} /><p className="text-dim">The token is used once for this clone, kept in memory only and never written to disk. Use a token that can only read.</p></div>}
-            <button className="btn main" disabled={!!busy || !!job || !url}>{busy === "clone" && <Spinner />}Clone</button><p className="text-dim">HTTPS only, up to {cfg.data ? bytes(cfg.data.max_clone_mb * 1048576) : "the limit"}. Submodules are not fetched.</p></form>}</Section>
-        <Section title="From a file"><p className="mb-3 text-dim">A Git bundle carries the full history in one file. Make one with <span className="hash text-text">git bundle create project.bundle --all</span>. A ZIP of source code has no history; choose one and you will be told what it does contain.</p>
-          <input ref={file} type="file" className="sr-only" tabIndex={-1} aria-label="Bundle or ZIP file" accept=".bundle,.zip" onChange={(e) => { const f = e.target.files?.[0]; if (f) start("upload", () => post(`/repos/upload?name=${encodeURIComponent(f.name)}`, f)); e.target.value = ""; }} /><button className="btn" disabled={!!busy || !!job} onClick={() => file.current?.click()}>{busy === "upload" && <Spinner />}Choose a bundle or ZIP</button></Section>
+            <button className="btn main" disabled={!!busy || !!job || !url}>{busy === "clone" && <Spinner />}{busy === "clone" && online ? "Fetching and reading" : "Clone"}</button><p className="text-dim">{online ? "Public repositories only, over HTTPS," : "HTTPS only,"} up to {cfg.data ? bytes(cfg.data.max_clone_mb * 1048576) : "the limit"}. Submodules are not fetched.</p></form>}</Section>
+        <Section title="From a file"><p className="mb-3 text-dim">A Git bundle carries the full history in one file. Make one with <span className="hash text-text">git bundle create project.bundle --all</span>. A ZIP works too when the bundle or the project's hidden .git folder is in it. The ZIP that GitHub offers has no history; clone the address instead.{online && cfg.data && ` Up to ${bytes(cfg.data.max_upload_mb * 1048576)} of history.`}</p>
+          <input ref={file} type="file" className="sr-only" tabIndex={-1} aria-label="Bundle or ZIP file" accept=".bundle,.zip" onChange={(e) => { const f = e.target.files?.[0]; if (f) start("upload", () => upload(f, cfg.data)); e.target.value = ""; }} /><button className="btn" disabled={!!busy || !!job} onClick={() => file.current?.click()}>{busy === "upload" && <Spinner />}Choose a bundle or ZIP</button></Section>
+        {online && <p className="max-w-[90ch] text-dim lg:col-span-2" data-testid="online">Your list, your notes and the files you upload are kept in this browser, and only you see them. The server keeps a copy for a short while to read the history, and fetches it again when it needs to, so the first page after a break can take a few seconds. For private repositories, run GitTimeMachine on your own computer.</p>}
       </div>}
-      {gone && <Modal title={`Remove ${gone.name}?`} close={() => setGone(null)}><Removal r={gone} close={() => setGone(null)} /></Modal>}
+      {gone && <Modal title={`Remove ${gone.name}?`} close={() => setGone(null)}><Removal r={gone} online={online} close={() => setGone(null)} /></Modal>}
     </div>
   );
 }
-function Removal({ r, close }: { r: Repo; close: () => void }) {
+function Removal({ r, online, close }: { r: Repo; online: boolean; close: () => void }) {
   const qc = useQueryClient(), [n, setN] = useState<number | null>(null);
   useEffect(() => { Promise.all([get<unknown[]>(`/repos/${r.id}/saved`), get<unknown[]>(`/repos/${r.id}/capsules`)]).then(([a, b]) => setN(a.length + b.length)).catch(() => setN(0)); }, [r.id]);
-  return <div className="space-y-4 p-5"><p>GitTimeMachine forgets this repository and its index. The files in {r.location} stay where they are, and you can import it again.</p>
-    {!!n && <p className="text-amber">{num(n)} saved {n === 1 ? "item" : "items"} (capsules, places, investigations, storyboards) belong to it and will be deleted.</p>}<p className="text-dim">The recovery log is kept.</p>
-    <div className="flex gap-2"><button className="btn warn" onClick={async () => { try { await del(`/repos/${r.id}`); say(`${r.name} removed`); } catch (e) { say((e as Error).message, true); } close(); qc.invalidateQueries(); }}>Remove from list</button><button className="btn" onClick={close}>Keep</button></div></div>;
+  return <div className="space-y-4 p-5"><p>{online ? "This repository leaves your list in this browser. You can add it again." : `GitTimeMachine forgets this repository and its index. The files in ${r.location} stay where they are, and you can import it again.`}</p>
+    {!!n && <p className="text-amber">{num(n)} saved {n === 1 ? "item" : "items"} (capsules, places, investigations, storyboards) belong to it and will be deleted.</p>}{!online && <p className="text-dim">The recovery log is kept.</p>}
+    <div className="flex gap-2"><button className="btn warn" onClick={async () => { try { await del(`/repos/${r.id}`); if (online) await forget(r.id); say(`${r.name} removed`); } catch (e) { say((e as Error).message, true); } close(); qc.invalidateQueries(); }}>Remove from list</button><button className="btn" onClick={close}>Keep</button></div></div>;
 }

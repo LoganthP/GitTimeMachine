@@ -10,7 +10,7 @@ PASS means a browser test used the control in the running container, the request
 | Open the sample, Take the tour | `POST /repos/sample` | Marked as sample data, six steps, ends | PASS |
 | Clone an address | `POST /repos/clone` | Private address refused with reason | PASS |
 | Clone a private repository | the same with token | Tested against a local server by script, not through the form | PARTIAL |
-| Choose a bundle or ZIP | `POST /repos/upload` | Bundle imported, ZIP explained, wrong file refused | PASS |
+| Choose a bundle or ZIP | `POST /repos/upload` | Bundle imported, ZIP with history imported, source ZIP explained, wrong file refused | PASS |
 | Rescan | `/discover` | List reloads | UNVERIFIED |
 | Remove | `DELETE /repos/{id}` | Leaves the list, files stay | PASS |
 | Six areas and all views, Back | | Right view, no error | PASS |

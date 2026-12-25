@@ -19,7 +19,7 @@ fn main() {
     rt.shutdown_timeout(std::time::Duration::from_secs(5));
 }
 
-/// Fills an empty data folder with the sample and with public repositories, for the image of an online demo.
+/// Fills an empty data folder with the sample and with public repositories, for the image of the online version.
 /// The sample has to work. An address that cannot be reached is reported and left out.
 async fn seed(cfg: Config, urls: Vec<String>) -> gtm::error::Result<()> {
     let app = App::new(cfg)?;
@@ -37,6 +37,9 @@ async fn seed(cfg: Config, urls: Vec<String>) -> gtm::error::Result<()> {
             Err(e) => println!("left out: {name}: {e}"),
         }
     }
+    // Everyone sees these online, whatever is on their own list.
+    let d = app.cfg.data_dir.join("shared"); std::fs::create_dir_all(&d)?;
+    for r in app.repos()? { std::fs::write(d.join(&r.id), "")?; }
     Ok(())
 }
 

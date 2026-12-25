@@ -1,6 +1,6 @@
-# The backend as an online demo on Vercel. Your own computer uses the Dockerfile in the folder above instead.
+# The backend for the online version on Vercel. Your own computer uses the Dockerfile in the folder above instead.
 # Vercel starts and stops copies of this image as it likes, and each has a disk of its own that is wiped.
-# So the data is made here, once, and every copy starts with the same.
+# So the sample is made here, once, and what visitors add is fetched again by any copy that lacks it (see src/visitors.rs).
 FROM rust:1-bookworm AS server
 WORKDIR /src
 COPY Cargo.toml Cargo.lock ./
@@ -15,7 +15,7 @@ COPY demo /app/demo
 ENV GTM_REPOS_DIR=/app/repos GTM_DATA_DIR=/tmp/gtm/data GTM_RECOVERED_DIR=/tmp/gtm/recovered GTM_WEB_DIR=/app/web GTM_SAMPLE_BUNDLE=/app/demo/orrery-sample.bundle GTM_ALLOWED_HOSTS=* GTM_RATE_LIMIT_PER_10S=3000
 # Indexes the sample and the public repositories listed in demo/repositories.txt.
 RUN mkdir -p /app/repos /app/web && gittimemachine seed $(grep -oE '^https://[^[:space:]]+' /app/demo/repositories.txt || true) && mv /tmp/gtm /app/seed && sed -i 's/\r$//' /app/demo/start.sh
-# From here on nothing can be added or changed.
-ENV GTM_READ_ONLY=true GTM_ALLOW_CLONE=false
+# About 500 MB of disk is all a copy has, hence the limits.
+ENV GTM_ONLINE=true GTM_MAX_CLONE_MB=120 GTM_MAX_UPLOAD_MB=60
 EXPOSE 80
 CMD ["sh", "/app/demo/start.sh"]

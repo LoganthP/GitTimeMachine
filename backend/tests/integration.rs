@@ -883,3 +883,81 @@ async fn an_online_demo_shows_everything_and_changes_nothing() {
         let (s, b) = e.send(m, &p, b"{}".to_vec(), &site).await; assert_eq!(s, 403, "{m} {p}"); assert!(String::from_utf8_lossy(&b).contains("online demo"), "{m} {p}");
     }
 }
+
+/// One browser that keeps its cookie, and copies of the server that share nothing.
+struct Browser { cookie: String }
+impl Browser {
+    async fn ask(&mut self, e: &Env, method: &str, p: &str, body: Vec<u8>) -> (u16, Value) {
+        let mut r = Request::builder().method(method).uri(format!("/api{p}")).header("host", "gittime.vercel.app").header("origin", "https://gittime.vercel.app").header("x-forwarded-proto", "https").header("cookie", &self.cookie);
+        if method != "GET" { r = r.header("x-gtm-request", "1").header("content-type", "application/json"); }
+        let res = api::router(e.app.clone()).oneshot(r.body(Body::from(body)).unwrap()).await.unwrap();
+        if let Some(c) = res.headers().get("set-cookie") { let c = c.to_str().unwrap(); for flag in ["HttpOnly", "Secure", "SameSite=Lax"] { assert!(c.contains(flag), "{c}"); } self.cookie = c.split(';').next().unwrap().into(); }
+        (res.status().as_u16(), serde_json::from_slice(&res.into_body().collect().await.unwrap().to_bytes()).unwrap_or(Value::Null))
+    }
+}
+/// Two copies with the same paths, as in two containers from one image, which only differ in what is on their disk.
+fn online(at: &std::path::Path) -> Env {
+    let e = env_with(|_| {}); let mut c = e.app.cfg.clone(); c.online = true; c.allowed_hosts = vec!["*".into()]; c.max_clone_mb = 20; c.max_upload_mb = 20; c.data_dir = at.join("data");
+    Env { app: App::new(c).unwrap(), dir: e.dir }
+}
+
+#[tokio::test]
+async fn online_visitors_bring_their_own_repositories() {
+    let at = tempfile::tempdir().unwrap(); let a = online(at.path());
+    let src = sample(&at.path().join("mine")); git(&src, &["bundle", "create", "-q", "../mine.bundle", "--all"]); let file = std::fs::read(at.path().join("mine.bundle")).unwrap();
+    let (mut me, mut other) = (Browser { cookie: String::new() }, Browser { cookie: String::new() });
+    // A file in one request, on the first copy.
+    let (s, v) = me.ask(&a, "POST", "/repos/upload?name=mine.bundle", file.clone()).await; assert_eq!(s, 200, "{v}"); let id = v["id"].as_str().unwrap().to_string();
+    let (_, j) = me.ask(&a, "GET", &format!("/jobs/{}", v["job"].as_str().unwrap()), vec![]).await; assert_eq!((j["status"].as_str(), j["repo"].as_str()), (Some("done"), Some(&*id)));
+    let count: u64 = git(&src, &["rev-list", "--all", "--count"]).parse().unwrap();
+    let (s, v) = me.ask(&a, "GET", &format!("/repos/{id}/overview"), vec![]).await; assert_eq!((s, v["commits"].as_u64()), (200, Some(count)), "{v}");
+    // Another visitor sees nothing of it, not even with the address.
+    assert_eq!(other.ask(&a, "GET", "/repos", vec![]).await.1, json!([])); 
+    for p in ["overview", "timeline", "commits", "refs"] { assert_eq!(other.ask(&a, "GET", &format!("/repos/{id}/{p}"), vec![]).await.0, 404); }
+    assert_eq!(other.ask(&a, "GET", &format!("/pair?a={id}&b={id}"), vec![]).await.0, 404);
+    // Notes are checked and handed back, never kept.
+    let (s, c) = me.ask(&a, "POST", &format!("/repos/{id}/capsules"), json!({"rev": "main", "name": "Here", "notes": "", "tags": "", "description": ""}).to_string().into()).await; assert_eq!((s, c["name"].as_str(), c["available"].as_bool()), (200, Some("Here"), Some(true)), "{c}");
+    let (s, c) = me.ask(&a, "POST", &format!("/repos/{id}/saved"), json!({"kind": "bookmark", "name": "Place", "data": {}}).to_string().into()).await; assert_eq!((s, c["name"].as_str()), (200, Some("Place")));
+    for k in ["saved", "capsules"] { assert_eq!(me.ask(&a, "GET", &format!("/repos/{id}/{k}"), vec![]).await.1, json!([])); }
+    // Nothing that touches the host.
+    for (m, p) in [("POST", "/repos".to_string()), ("POST", "/storage/clear".into()), ("POST", "/recovery/execute".into()), ("POST", format!("/repos/{id}/recovery/plan")), ("POST", format!("/repos/{id}/identities"))] { assert_eq!(me.ask(&a, m, &p, b"{}".to_vec()).await.0, 403, "{p}"); }
+    let (s, v) = me.ask(&a, "POST", "/repos/clone", json!({"url": "https://github.com/a/b", "token": "SECRET"}).to_string().into()).await; assert!(s == 403 && !v.to_string().contains("SECRET"));
+    for u in ["https://127.0.0.1/a/b", "https://169.254.169.254/a/b", "http://github.com/a/b", "file:///etc"] { assert!(matches!(me.ask(&a, "POST", "/repos/clone", json!({"url": u}).to_string().into()).await.0, 400 | 403), "{u}"); }
+    // A made-up cookie cannot reach the local network either.
+    let mut bad = Browser { cookie: format!("gtm_repos={}", hex::encode("a\nhttps://169.254.169.254/x/y\ny\n0")) }; let (_, l) = bad.ask(&a, "GET", "/repos", vec![]).await; let bid = l[0]["id"].as_str().unwrap().to_string();
+    assert_eq!(bad.ask(&a, "GET", &format!("/repos/{bid}/overview"), vec![]).await.0, 403);
+    let mut bad = Browser { cookie: format!("gtm_repos={}", hex::encode("f\n0123456789abcdef\n../../up\n0")) }; assert_eq!(bad.ask(&a, "GET", "/repos", vec![]).await.1, json!([]));
+
+    // The next request reaches a copy with an empty disk. The list is there, and the file is asked for again.
+    drop(a); std::fs::rename(at.path().join("data"), at.path().join("first")).unwrap(); let b = online(at.path());
+    let (_, l) = me.ask(&b, "GET", "/repos", vec![]).await; assert_eq!((l[0]["id"].as_str(), l[0]["name"].as_str()), (Some(&*id), Some("mine")));
+    let (s, v) = me.ask(&b, "GET", &format!("/repos/{id}/overview"), vec![]).await; assert_eq!((s, v["error"]["code"].as_str()), (409, Some("send_again")), "{v}");
+    // Now in pieces, one of which is lost on the way.
+    let k = "0123456789abcdef0123456789abcdef"; let half = file.len() / 2;
+    assert_eq!(me.ask(&b, "POST", &format!("/repos/upload/part?key={k}&n=0"), file[..half].to_vec()).await.0, 200);
+    let fin = || json!({"key": k, "count": 2, "name": "mine.bundle"}).to_string().into_bytes();
+    let (s, v) = me.ask(&b, "POST", "/repos/upload/finish", fin()).await; assert_eq!((s, &v["missing"]), (409, &json!([1])));
+    assert_eq!(me.ask(&b, "POST", &format!("/repos/upload/part?key={k}&n=1"), file[half..].to_vec()).await.0, 200);
+    let (s, v) = me.ask(&b, "POST", "/repos/upload/finish", fin()).await; assert_eq!((s, v["id"].as_str()), (200, Some(&*id)), "the same file gets the same id: {v}");
+    assert_eq!(me.ask(&b, "GET", &format!("/repos/{id}/overview"), vec![]).await.1["commits"].as_u64(), Some(count));
+    assert_eq!(me.ask(&b, "POST", "/repos/upload/part?key=../../x&n=1", vec![1]).await.0, 400);
+    assert_eq!(me.ask(&b, "GET", "/repos", vec![]).await.1.as_array().unwrap().len(), 1);
+    assert_eq!(me.ask(&b, "DELETE", &format!("/repos/{id}"), vec![]).await.0, 200); assert_eq!(me.ask(&b, "GET", "/repos", vec![]).await.1, json!([])); assert_eq!(me.ask(&b, "GET", &format!("/repos/{id}/overview"), vec![]).await.0, 404);
+}
+
+#[tokio::test]
+async fn a_zip_with_its_git_folder_is_opened() {
+    let e = env_with(|_| {}); let src = sample(&e.dir.path().join("proj")); let (d, h) = (e.dir.path().to_path_buf(), [("host", "localhost"), ("x-gtm-request", "1")]);
+    std::fs::write(src.join(".git/hooks/post-checkout"), "#!/bin/sh\ntouch /tmp/gtm-hook-ran\n").unwrap();
+    std::fs::create_dir_all(src.join(".git/objects/info")).unwrap(); std::fs::write(src.join(".git/objects/info/alternates"), "/etc\n").unwrap();
+    assert!(Command::new("python3").args(["-c", "import shutil,sys;shutil.make_archive(sys.argv[1],'zip',sys.argv[2],'proj')"]).arg(d.join("proj")).arg(&d).status().unwrap().success());
+    let (s, b) = e.send("POST", "/api/repos/upload?name=proj.zip", std::fs::read(d.join("proj.zip")).unwrap(), &h).await; let v: Value = serde_json::from_slice(&b).unwrap(); assert_eq!(s, 200, "{v}");
+    assert_eq!(e.wait(&v["job"]).await["status"], "done"); let id = v["repo"]["id"].as_str().unwrap();
+    assert_eq!(e.get(&format!("/repos/{id}/timeline")).await["oid"].as_array().unwrap().len().to_string(), git(&src, &["rev-list", "--all", "--count"]));
+    assert_eq!(e.get(&format!("/repos/{id}/refs")).await["head_branch"], "main");
+    let got = std::fs::read_dir(e.app.cfg.clones_dir()).unwrap().next().unwrap().unwrap().path();
+    git(&src, &["bundle", "create", "-q", "../inner.bundle", "--all"]); std::fs::create_dir(d.join("pack")).unwrap(); std::fs::rename(d.join("inner.bundle"), d.join("pack/inner.bundle")).unwrap();
+    assert!(Command::new("python3").args(["-c", "import shutil,sys;shutil.make_archive(sys.argv[1],'zip',sys.argv[2],'pack')"]).arg(d.join("pack")).arg(&d).status().unwrap().success());
+    let (s, b) = e.send("POST", "/api/repos/upload?name=pack.zip", std::fs::read(d.join("pack.zip")).unwrap(), &h).await; let v: Value = serde_json::from_slice(&b).unwrap(); assert_eq!((s, v["repo"]["name"].as_str()), (200, Some("inner")), "{v}");
+    assert!(!got.join("hooks/post-checkout").exists() && !got.join("objects/info/alternates").exists() && !got.join("README.md").exists());
+}

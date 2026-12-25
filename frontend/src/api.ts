@@ -1,6 +1,8 @@
 import { useQuery, type UseQueryOptions } from "@tanstack/react-query";
+import { NOTES, again, isOnline, notes, sendFile } from "./online";
 
 export class ApiError extends Error {
+  code = ""; missing: number[] | null = null;
   constructor(message: string, public hint: string | null, public status: number) { super(message); }
 }
 export type Params = Record<string, string | number | boolean | null | undefined>;
@@ -10,7 +12,7 @@ export const qs = (p: Params) => {
   const s = u.toString();
   return s ? `?${s}` : "";
 };
-async function call<T>(method: string, url: string, body?: unknown, signal?: AbortSignal): Promise<T> {
+async function raw<T>(method: string, url: string, body?: unknown, signal?: AbortSignal): Promise<T> {
   let r: Response;
   try {
     const raw = body instanceof Blob;
@@ -24,10 +26,20 @@ async function call<T>(method: string, url: string, body?: unknown, signal?: Abo
   }
   if (!r.ok) {
     const b = await r.json().catch(() => null);
-    throw new ApiError(b?.error?.message ?? `The server answered with status ${r.status}.`, b?.error?.hint ?? null, r.status);
+    const e = new ApiError(b?.error?.message ?? `The server answered with status ${r.status}.`, b?.error?.hint ?? null, r.status); e.code = b?.error?.code ?? ""; e.missing = b?.missing ?? null; throw e;
   }
   return r.json() as Promise<T>;
 }
+async function call<T>(method: string, url: string, body?: unknown, signal?: AbortSignal): Promise<T> {
+  if (NOTES.test(url) && (await isOnline(raw))) return notes<T>(raw, method, url, body);
+  // A file sent again can reach yet another copy of the server, so this may take a few rounds.
+  for (let round = 0; ; round++) {
+    try { return await raw<T>(method, url, body, signal); }
+    catch (e) { if (round > 6 || !(e instanceof ApiError) || e.code !== "send_again" || !(await again(raw, url))) throw e; }
+  }
+}
+/** Sends a bundle or a ZIP. The online version takes files in pieces and keeps a copy in this browser. */
+export const upload = async (f: File, c?: Config) => (c?.online ? sendFile(raw, f, c.max_upload_mb * 1048576) : call<{ job: string }>("POST", `/repos/upload?name=${encodeURIComponent(f.name)}`, f));
 export const get = <T,>(url: string, signal?: AbortSignal) => call<T>("GET", url, undefined, signal);
 export const post = <T,>(url: string, body: unknown = {}) => call<T>("POST", url, body);
 export const del = <T,>(url: string) => call<T>("DELETE", url);
@@ -40,7 +52,7 @@ export function useGet<T>(url: string | null, opts: Partial<UseQueryOptions<T, A
 export interface Repo { id: string; name: string; source: string; origin: string | null; added_at: number; opened_at: number; indexed_at: number | null; status: string; error: string | null; version: number; location: string; job: string | null }
 export interface Found { key: string; name: string; location: string; bare: boolean; registered: string | null }
 export interface Job { id: string; kind: string; phase: string; status: "running" | "done" | "failed" | "cancelled"; done: number; total: number; repo: string | null; error: string | null; hint: string | null }
-export interface Config { version: string; allow_worktree_restore: boolean; allow_clone: boolean; read_only: boolean; trusted_git_hosts: string[]; max_clone_mb: number; max_upload_mb: number; max_recover_mb: number; sample: boolean; libgit2: string }
+export interface Config { version: string; allow_worktree_restore: boolean; allow_clone: boolean; read_only: boolean; online: boolean; trusted_git_hosts: string[]; max_clone_mb: number; max_upload_mb: number; max_recover_mb: number; sample: boolean; libgit2: string }
 export interface Commit { seq: number; oid: string; parents: string[]; author: string; email: string; time: number; date: string; summary: string; files: number; adds: number; dels: number; merge: boolean }
 export interface Change { path: string; old_path: string | null; status: string; adds: number; dels: number; binary: boolean }
 export interface RefName { name: string; kind: "branch" | "remote" | "tag" }

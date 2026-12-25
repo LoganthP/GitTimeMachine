@@ -17,6 +17,7 @@ pub mod recovery;
 pub mod registry;
 pub mod scene;
 pub mod security;
+pub mod visitors;
 
 use std::{collections::HashMap, sync::{Arc, Mutex}};
 
@@ -26,6 +27,7 @@ pub struct App {
     pub jobs: jobs::Jobs,
     pub indexes: Mutex<HashMap<String, Arc<index::Index>>>,
     pub plans: Mutex<HashMap<String, recovery::StoredPlan>>,
+    pub arrivals: visitors::Arrivals,
     pub limiter: security::Limiter,
     /// Bounds concurrent blocking Git work so one client cannot starve the host.
     pub git_slots: tokio::sync::Semaphore,
@@ -45,6 +47,7 @@ impl App {
             cfg,
             db,
             jobs: Default::default(),
+            arrivals: Default::default(),
             indexes: Default::default(),
             plans: Default::default(),
             git_slots: tokio::sync::Semaphore::new(12),

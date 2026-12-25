@@ -35,11 +35,11 @@ The folder is mounted **read-only**, so the container cannot change your work. Y
 
 ### Import history from a ZIP
 
-GitTimeMachine inspects ZIP files without unpacking them. If you see **“This ZIP is a source snapshot”**, open the archive and check inside the project folder. A ZIP can contain a Git bundle even when it has no `.git` folder.
+Choose a ZIP on the [list of repositories](http://localhost:8083/repositories) with **Choose a bundle or ZIP**. It opens when it holds the project's hidden `.git` folder or a `.bundle` file. Only the history is read; settings and hooks inside it are left out.
 
-- **Found a `.bundle` file?** Extract it from the ZIP. On the [start page](http://localhost:8083/), select **Choose a bundle or ZIP**, pick the extracted `.bundle` file and wait for indexing to finish.
-- **Found a `.git` folder?** Extract the whole project, including the hidden `.git` folder, into the folder configured by `GTM_REPOS_DIR`. Choose **Rescan**, then **Import** next to the project.
-- **Found only source files?** Look for the original repository URL in the project's README, `package.json` or `Cargo.toml`. Confirm it points to the right project, then paste the HTTPS URL into **Clone from a server** and choose **Clone**.
+If you see **“This ZIP is a source snapshot”**, it has neither, and there is no history in it. The ZIP that GitHub offers for download is always like this.
+
+Look for the original repository URL in the project's README, `package.json` or `Cargo.toml`. Confirm it points to the right project, then paste the HTTPS URL under **From a Git server** and choose **Clone**.
 
 #### Create a bundle from the original repository
 
@@ -79,7 +79,7 @@ Press **Ctrl K** anywhere to find repositories, commits, branches, files, delete
 
 ## Documentation
 
-- [Online demo on Vercel](docs/VERCEL.md)
+- [The online version on Vercel](docs/VERCEL.md)
 - [Configuration](docs/CONFIGURATION.md), [Troubleshooting](docs/TROUBLESHOOTING.md)
 - [Advanced features](docs/ADVANCED_FEATURES.md), [Known limitations](docs/KNOWN_LIMITATIONS.md)
 - [Recovery safety](docs/RECOVERY.md), [Security](docs/SECURITY.md), [Git support](docs/GIT_SUPPORT.md)

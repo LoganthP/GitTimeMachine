@@ -1,5 +1,13 @@
 # Regression report
 
+## 2.3.1 to 2.4.0
+
+- New: the online version on Vercel accepts repositories. Each visitor can clone public ones and upload bundles and ZIPs. See `docs/VERCEL.md`. It is switched on with `GTM_ONLINE=true` and off everywhere else.
+- New, also on your own computer: a ZIP that holds a `.git` folder or a `.bundle` file is imported. Before, it was only explained.
+- Everything else, including addresses, stored data and `docker compose`, is unchanged.
+
+Evidence: 89 of 89 browser tests against the release server with a writable mount, 42 server tests, 40 unit tests. The Vercel image ran as two containers behind a router that switched between them: cloning from GitHub, a bundle, a 106 MB ZIP and a ZIP with a bundle inside, 19 views of each repository, both containers wiped halfway, and a second visitor who saw nothing of the first. The container tests of `docker compose` were not run again for this version.
+
 ## 2.3.0 to 2.3.1
 
 Two faults found by a full check of all controls, both fixed. Nothing else changed.

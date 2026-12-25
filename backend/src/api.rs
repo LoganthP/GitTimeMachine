@@ -1,6 +1,6 @@
 //! HTTP surface. Handlers validate input, move blocking work off the async runtime and return JSON.
-use crate::{error::{AppError, Result}, exports, gitops::{self, Side}, index::{Index, NONE}, indexer, ingest, insight, netguard, recovery, security, App, Shared};
-use axum::{body::Body, extract::{DefaultBodyLimit, Path, Query, State}, http::{header, StatusCode}, middleware, response::{IntoResponse, Response}, routing::{delete, get, post}, Json, Router};
+use crate::{error::{AppError, Result}, exports, gitops::{self, Side}, index::{Index, NONE}, indexer, ingest, insight, netguard, recovery, security, visitors, App, Shared};
+use axum::{body::Body, extract::{DefaultBodyLimit, Path, Query, State}, http::{header, HeaderMap, StatusCode}, middleware, response::{IntoResponse, Response}, routing::{delete, get, post}, Json, Router};
 use futures_util::StreamExt;
 use git2::Oid;
 use rusqlite::types::Value as Sql;
@@ -35,6 +35,7 @@ pub fn router(app: Shared) -> Router {
         .route("/health", get(health)).route("/config", get(config)).route("/discover", get(discover))
         .route("/repos", get(repos).post(register)).route("/repos/clone", post(clone)).route("/repos/sample", post(sample))
         .route("/repos/upload", post(upload).layer(DefaultBodyLimit::max(upload_limit)))
+        .route("/repos/upload/part", post(part).layer(DefaultBodyLimit::max(5 << 20))).route("/repos/upload/finish", post(finish))
         .route("/repos/{id}", delete(remove)).route("/repos/{id}/open", post(open)).route("/repos/{id}/refresh", post(refresh))
         .route("/jobs/{id}", get(job)).route("/jobs/{id}/cancel", post(cancel))
         .route("/repos/{id}/overview", get(overview)).route("/repos/{id}/refs", get(refs))
@@ -50,6 +51,7 @@ pub fn router(app: Shared) -> Router {
         .fallback(|| async { AppError::missing("There is no such API endpoint.") })
         .layer(DefaultBodyLimit::max(1 << 20));
     // The upload route keeps its own, larger limit because route layers run closer to the handler.
+    let r = if app.cfg.online { r.layer(middleware::from_fn_with_state(app.clone(), arrive)) } else { r };
     let mut pages = Router::new().nest("/api", r);
     if landing.is_file() { pages = pages.route_service("/", ServeFile::new(landing)); }
     pages.fallback_service(web).layer(CompressionLayer::new())
@@ -64,12 +66,13 @@ async fn config(State(app): State<Shared>) -> Res {
     let c = &app.cfg;
     let (a, b, d) = git2::Version::get().libgit2_version();
     let libgit2 = format!("{a}.{b}.{d}");
-    Ok(Json(json!({"version": env!("CARGO_PKG_VERSION"), "allow_worktree_restore": c.allow_worktree_restore, "allow_clone": c.allow_clone && !c.read_only, "read_only": c.read_only, "trusted_git_hosts": c.trusted_git_hosts,
+    Ok(Json(json!({"version": env!("CARGO_PKG_VERSION"), "allow_worktree_restore": c.allow_worktree_restore, "allow_clone": c.allow_clone && !c.read_only, "read_only": c.read_only, "online": c.online, "trusted_git_hosts": c.trusted_git_hosts,
         "max_clone_mb": c.max_clone_mb, "max_upload_mb": c.max_upload_mb, "max_recover_mb": c.max_recover_mb, "sample": c.sample_bundle.is_file(),
         "libgit2": libgit2})))
 }
 async fn discover(State(app): State<Shared>) -> Res { Ok(Json(json!(work(&app, |a| a.discover()).await?))) }
-async fn repos(State(app): State<Shared>) -> Res {
+async fn repos(State(app): State<Shared>, h: HeaderMap) -> Res {
+    if app.cfg.online { return work(&app, move |a| Ok(Json(json!(visitors::repos(a, &h)?)))).await; }
     work(&app, |a| Ok(Json(json!(a.repos()?.into_iter().map(|r| { let j = a.jobs.for_repo(&r.id).map(|j| j.id.clone()); let mut v = json!(r); v["job"] = json!(j); v }).collect::<Vec<_>>())))).await
 }
 #[derive(Deserialize)]
@@ -81,7 +84,61 @@ async fn register(State(app): State<Shared>, Json(b): Json<Register>) -> Res {
 }
 #[derive(Deserialize)]
 struct CloneReq { url: String, #[serde(flatten)] creds: ingest::Creds }
-async fn clone(State(app): State<Shared>, Json(b): Json<CloneReq>) -> Res { let j = ingest::clone(&app, &b.url, b.creds).await?; Ok(Json(json!({"job": j.id}))) }
+async fn clone(State(app): State<Shared>, h: HeaderMap, Json(b): Json<CloneReq>) -> std::result::Result<Response, AppError> {
+    if app.cfg.online {
+        if b.creds.token.is_some() || b.creds.username.is_some() { return Err(AppError::denied("Private repositories cannot be opened online.").hint("Never enter a token on a public website. Run GitTimeMachine on your own computer for private repositories.")); }
+        let k = visitors::address(&app, &b.url)?; let list = visitors::with(visitors::list(&h), k.clone())?;
+        visitors::ensure(&app, &k).await?; return Ok(kept(&app, &h, &k, list));
+    }
+    let j = ingest::clone(&app, &b.url, b.creds).await?; Ok(Json(json!({"job": j.id})).into_response())
+}
+/// The answer once a repository is there. The task is over, and its name says so, because the next question may reach another copy of the server.
+fn kept(app: &App, h: &HeaderMap, k: &visitors::Kept, list: Vec<visitors::Kept>) -> Response {
+    let id = k.id(app); ([(header::SET_COOKIE, visitors::cookie(&list, h))], Json(json!({"job": format!("done.{id}"), "id": id}))).into_response()
+}
+/// Before a request reaches a repository, this copy of the server gets hold of it.
+async fn arrive(State(app): State<Shared>, req: axum::extract::Request, next: middleware::Next) -> Response {
+    let p = req.uri().path().trim_start_matches("/api").to_string(); let mut want: Vec<String> = vec![];
+    if let Some(id) = p.strip_prefix("/repos/").and_then(|x| x.split('/').next()) { if req.method() != axum::http::Method::DELETE || p.matches('/').count() > 2 { want.push(id.into()); } }
+    if p == "/pair" { want.extend(url::form_urlencoded::parse(req.uri().query().unwrap_or("").as_bytes()).filter(|(k, _)| k == "a" || k == "b").map(|(_, v)| v.into_owned())); }
+    if !want.is_empty() {
+        let list = visitors::list(req.headers());
+        for id in want.iter().filter(|w| w.len() == 16 && w.bytes().all(|b| b.is_ascii_hexdigit())) {
+            if visitors::shared(&app, id) { continue; }
+            // Nobody gets to see what another visitor opened, not even with its address.
+            let Some(k) = list.iter().find(|k| k.id(&app) == *id) else { return AppError::missing("This repository is not in your list.").hint("Add it on the Repositories page. The online version keeps a list for each browser.").into_response(); };
+            if let Err(e) = visitors::ensure(&app, k).await { return e.into_response(); }
+        }
+    }
+    next.run(req).await
+}
+#[derive(Deserialize)]
+struct Part { key: String, n: usize }
+fn parts(app: &App, key: &str) -> Result<std::path::PathBuf> {
+    if !(16..=64).contains(&key.len()) || !key.bytes().all(|b| b.is_ascii_hexdigit()) { return Err(AppError::bad("This upload has no valid name.")); }
+    Ok(app.cfg.tmp_dir().join(format!("parts-{key}")))
+}
+/// A file in pieces, for hosts that limit the size of one request.
+async fn part(State(app): State<Shared>, Query(q): Query<Part>, body: axum::body::Bytes) -> Res {
+    if !app.cfg.online { return Err(AppError::missing("There is no such API endpoint.")); }
+    if q.n as u64 > app.cfg.max_upload_mb { return Err(AppError::new(StatusCode::PAYLOAD_TOO_LARGE, "too_large", format!("The file is larger than the {} MB limit.", app.cfg.max_upload_mb))); }
+    let d = parts(&app, &q.key)?; work(&app, visitors::sweep).await?; tokio::fs::create_dir_all(&d).await?; tokio::fs::write(d.join(q.n.to_string()), &body).await?; Ok(Json(json!({"ok": true})))
+}
+#[derive(Deserialize)]
+struct Finish { key: String, count: usize, #[serde(default)] name: String }
+async fn finish(State(app): State<Shared>, h: HeaderMap, Json(b): Json<Finish>) -> std::result::Result<Response, AppError> {
+    if !app.cfg.online { return Err(AppError::missing("There is no such API endpoint.")); }
+    let d = parts(&app, &b.key)?; let missing: Vec<usize> = (0..b.count.min(2000)).filter(|n| !d.join(n.to_string()).is_file()).collect();
+    if !missing.is_empty() { return Ok((StatusCode::CONFLICT, Json(json!({"error": {"code": "parts", "message": "Some pieces of the file did not arrive.", "hint": "Try again."}, "missing": missing}))).into_response()); }
+    let (dir, count) = (d.clone(), b.count);
+    let got = async {
+        let whole = tokio::task::spawn_blocking(move || -> Result<std::path::PathBuf> { let p = dir.join("whole"); let mut f = std::fs::File::create(&p)?; for n in 0..count { std::io::copy(&mut std::fs::File::open(dir.join(n.to_string()))?, &mut f)?; } Ok(p) }).await??;
+        if tokio::fs::metadata(&whole).await?.len() > app.cfg.max_upload_mb << 20 { return Err(AppError::new(StatusCode::PAYLOAD_TOO_LARGE, "too_large", format!("The file is larger than the {} MB limit.", app.cfg.max_upload_mb))); }
+        visitors::file(&app, whole, &b.name).await
+    }.await;
+    let _ = tokio::fs::remove_dir_all(&d).await;
+    let k = got?; let list = visitors::with(visitors::list(&h), k.clone())?; Ok(kept(&app, &h, &k, list))
+}
 async fn sample(State(app): State<Shared>) -> Res {
     let r = work(&app, ingest::sample).await?;
     let j = indexer::spawn(&app, &r.id)?;
@@ -89,7 +146,7 @@ async fn sample(State(app): State<Shared>) -> Res {
 }
 #[derive(Deserialize)]
 struct Named { #[serde(default)] name: String }
-async fn upload(State(app): State<Shared>, Query(q): Query<Named>, body: Body) -> Res {
+async fn upload(State(app): State<Shared>, h: HeaderMap, Query(q): Query<Named>, body: Body) -> std::result::Result<Response, AppError> {
     use tokio::io::AsyncWriteExt;
     let tmp = app.cfg.tmp_dir().join(format!("{}.upload", crate::registry::random_id()));
     let limit = app.cfg.max_upload_mb << 20;
@@ -105,24 +162,41 @@ async fn upload(State(app): State<Shared>, Query(q): Query<Named>, body: Body) -
         f.sync_all().await?;
         Ok(())
     }.await;
+    if app.cfg.online {
+        let r = match got { Ok(()) => visitors::file(&app, tmp.clone(), &q.name).await, Err(e) => Err(e) };
+        let _ = tokio::fs::remove_file(&tmp).await;
+        let k = r?; let list = visitors::with(visitors::list(&h), k.clone())?; return Ok(kept(&app, &h, &k, list));
+    }
     let t = tmp.clone();
     let r = match got { Ok(()) => work(&app, move |a| ingest::upload(a, &t, &q.name)).await, Err(e) => Err(e) };
     let _ = tokio::fs::remove_file(&tmp).await;
     let r = r?;
     let j = indexer::spawn(&app, &r.id)?;
-    Ok(Json(json!({"repo": r, "job": j.id})))
+    Ok(Json(json!({"repo": r, "job": j.id})).into_response())
 }
-async fn remove(State(app): State<Shared>, Path(id): Path<String>) -> Res { work(&app, move |a| { a.repo_row(&id)?; a.unregister(&id) }).await?; Ok(Json(json!({"removed": true}))) }
+async fn remove(State(app): State<Shared>, Path(id): Path<String>, h: HeaderMap) -> std::result::Result<Response, AppError> {
+    if app.cfg.online {
+        let mut l = visitors::list(&h); let n = l.len(); l.retain(|k| k.id(&app) != id);
+        if l.len() == n { return Err(AppError::denied("This repository belongs to the site and stays in the list.")); }
+        return Ok(([(header::SET_COOKIE, visitors::cookie(&l, &h))], Json(json!({"removed": true}))).into_response());
+    }
+    work(&app, move |a| { a.repo_row(&id)?; a.unregister(&id) }).await?; Ok(Json(json!({"removed": true})).into_response())
+}
 async fn open(State(app): State<Shared>, Path(id): Path<String>) -> Res {
     work(&app, move |a| { a.repo_row(&id)?; a.db.get()?.execute("UPDATE repos SET opened_at=?2 WHERE id=?1", rusqlite::params![id, crate::db::now()])?; Ok(Json(json!({"ok": true}))) }).await
 }
 #[derive(Deserialize)]
 struct Refresh { #[serde(default)] fetch: bool, #[serde(flatten)] creds: ingest::Creds }
-async fn refresh(State(app): State<Shared>, Path(id): Path<String>, Json(b): Json<Refresh>) -> Res {
+async fn refresh(State(app): State<Shared>, Path(id): Path<String>, h: HeaderMap, Json(b): Json<Refresh>) -> std::result::Result<Response, AppError> {
+    if app.cfg.online && b.creds.token.is_some() { return Err(AppError::denied("Private repositories cannot be opened online.")); }
     let j = if b.fetch { let i = id.clone(); let row = work(&app, move |a| a.repo_row(&i)).await?; ingest::fetch(&app, row, b.creds).await? } else { indexer::spawn(&app, &id)? };
-    Ok(Json(json!({"job": j.id})))
+    if app.cfg.online { visitors::settle(&j).await?;
+        let mut l = visitors::list(&h); let at = app.repo_row(&id)?.indexed_at.unwrap_or(0); for k in l.iter_mut().filter(|k| k.id(&app) == id && matches!(k.from, visitors::From::Address(_))) { k.since = at; }
+        return Ok(([(header::SET_COOKIE, visitors::cookie(&l, &h))], Json(json!({"job": format!("done.{id}")}))).into_response()); }
+    Ok(Json(json!({"job": j.id})).into_response())
 }
 async fn job(State(app): State<Shared>, Path(id): Path<String>) -> Res {
+    if let Some(repo) = id.strip_prefix("done.").filter(|_| app.cfg.online) { return Ok(Json(json!({"id": id, "kind": "import", "phase": "Done", "status": "done", "done": 0, "total": 0, "repo": repo, "error": null, "hint": null}))); }
     app.jobs.get(&id).map(|j| Json(json!(j.view()))).ok_or_else(|| AppError::missing("That task is no longer known.").hint("The server may have restarted. Refresh the repository."))
 }
 async fn cancel(State(app): State<Shared>, Path(id): Path<String>) -> Res {

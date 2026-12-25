@@ -1,6 +1,6 @@
 [package]
 name = "gittimemachine"
-version = "2.3.1"
+version = "2.4.0"
 edition = "2021"
 rust-version = "1.85"
 
@@ -33,7 +33,7 @@ tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
 url = "2"
 zeroize = { version = "1", features = ["serde"] }
-zip = { version = "4", default-features = false }
+zip = { version = "4", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 futures-util = "0.3"
 
 [dev-dependencies]

@@ -15,7 +15,7 @@ Normal and bare repositories, any number of branches, remote branches and tags, 
 - Linked worktrees (`git worktree add`) usually store the path of their main repository as it is on your computer, which does not exist in the container. Import the main repository instead; it holds all the branches.
 - SHA-256 repositories are not supported.
 - Reftable repositories, partial clones and bundles made with a filter are not supported.
-- A ZIP is inspected, not imported. A source ZIP has no history; a ZIP that contains `.git` must be unzipped into the mounted folder.
+- A ZIP is imported when it holds a `.git` folder or a `.bundle` file. Only commits, files and names are read from it; settings and hooks are left out. A ZIP of source code alone has no history, and the app says so.
 - Rename detection is Git's own similarity guess (50 percent). In commits with more than 400 renamed files it is limited to exact matches.
 - File history follows one path backwards. When a file was renamed on one branch and changed under its old name on another, the older path's parallel changes can be missing.
 - Merge commits list only files that differ from every parent, like `git log -c`. The commit details show the full difference from any one parent.

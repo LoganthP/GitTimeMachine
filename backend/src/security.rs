@@ -41,14 +41,22 @@ fn refuse(app: &crate::App, req: &Request, api: bool) -> Option<AppError> {
     }
     if !api { return None; }
     let write = !matches!(*req.method(), Method::GET | Method::HEAD);
-    let foreign = h(header::ORIGIN).is_some_and(|o| o.split("://").nth(1) != Some(&host));
+    let behind_proxy = app.cfg.online || app.cfg.read_only;
+    let foreign = !behind_proxy && h(header::ORIGIN).is_some_and(|o| o.split("://").nth(1) != Some(&host));
+    if app.cfg.online && write {
+        // Everything that would touch the files of the host, or change what other visitors see.
+        let p = req.uri().path();
+        if p == "/api/repos" || p == "/api/storage/clear" || p.starts_with("/api/recovery/") || p.ends_with("/recovery/plan") || p.ends_with("/identities") || p.ends_with("/reindex") {
+            return Some(AppError::denied("This is not possible in the online version, because it has no folder of yours to write to.").hint("Use Download to save a file. Everything else works when GitTimeMachine runs on your own computer."));
+        }
+    }
     if app.cfg.read_only && write {
         // These two change nothing that lasts: one notes that a repository was looked at, the other counts chosen commits.
         let p = req.uri().path();
         let harmless = p.starts_with("/api/repos/") && (p.ends_with("/open") || p.ends_with("/group"));
         if !harmless { return Some(AppError::denied("This is an online demo, so nothing can be saved, added or restored here.").hint("Run GitTimeMachine on your own computer to use it with your repositories.")); }
     }
-    if write && !app.cfg.read_only && (req.headers().get("x-gtm-request").is_none() || foreign) {
+    if write && (req.headers().get("x-gtm-request").is_none() || foreign) {
         return Some(AppError::denied("This request did not come from the GitTimeMachine page.").hint("API clients must send the header X-GTM-Request: 1."));
     }
     if req.uri().path() != "/api/health" && !app.limiter.allow() {

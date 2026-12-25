@@ -35,6 +35,8 @@ pub(super) async fn save(State(app): State<Shared>, Path(id): Path<String>, Json
         meta["tags"]=json!(input.tags);
         if input.id.is_some() {
             if db.execute("UPDATE capsules SET meta=? WHERE repo=? AND id=?",params![meta.to_string(),id,key])?!=1 {return Err(AppError::missing("This checkpoint was removed."));}
+        } else if a.cfg.online {
+            meta["available"]=json!(true);
         } else {
             db.execute("INSERT INTO capsules VALUES(?,?,?,?,?)",params![key,id,oid.to_string(),ix.commits[seq as usize].at,meta.to_string()])?;
         }

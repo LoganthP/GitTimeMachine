@@ -571,6 +571,8 @@ pub fn save(app: &App, repo: &str, s: Save) -> Result<Value> {
     if !matches!(s.kind.as_str(), "bookmark" | "investigation" | "storyboard") { return Err(AppError::bad("Unknown kind of saved item.")); }
     if name.is_empty() || name.chars().count() > 160 { return Err(AppError::bad("Give it a name of up to 160 characters.")); }
     if data.len() > 200_000 { return Err(AppError::bad("This is too large to save. Shorten the notes or remove some items.")); }
+    // Online, the visitor's browser keeps it.
+    if app.cfg.online { return Ok(json!({"id": crate::registry::random_id(), "kind": s.kind, "name": name, "data": s.data, "updated": crate::db::now()})); }
     let (db, now) = (app.db.get()?, crate::db::now());
     let id = match s.id {
         Some(i) => { if db.execute("UPDATE saved SET name=?3, data=?4, updated=?5 WHERE id=?1 AND repo=?2 AND kind=?6", params![i, repo, name, data, now, s.kind])? != 1 { return Err(AppError::missing("This item was removed in the meantime.").hint("Save it again as a new one.")); } i }

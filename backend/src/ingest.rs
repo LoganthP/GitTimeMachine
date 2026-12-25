@@ -40,10 +40,10 @@ fn fetch_options<'a>(app: &'a App, job: &'a Job, creds: &'a Creds, host: &'a str
 fn explain(app: &App, job: &Job, e: git2::Error, guard: &netguard::Guard) -> AppError {
     if let Some(r) = guard.refused.lock().unwrap().take() { return r; }
     if job.cancelled() { return cancelled(); }
-    if e.code() == git2::ErrorCode::User { return AppError::bad(format!("The repository is larger than the {} MB limit.", app.cfg.max_clone_mb)).hint("Raise GTM_MAX_CLONE_MB, or clone it yourself and mount the folder."); }
+    if e.code() == git2::ErrorCode::User { return AppError::bad(format!("The repository is larger than the {} MB limit.", app.cfg.max_clone_mb)).hint(if app.cfg.online { "Projects this large need GitTimeMachine on your own computer." } else { "Raise GTM_MAX_CLONE_MB, or clone it yourself and mount the folder." }); }
     let m = e.message();
     if e.code() == git2::ErrorCode::Auth || m.contains("401") || m.contains("403") || m.contains("404") {
-        return AppError::denied("The server refused access, or the repository does not exist.").hint("Check the address. For a private repository, enter a user name and an access token with read permission.");
+        return AppError::denied("The server refused access, or the repository does not exist.").hint(if app.cfg.online { "Check the address. The online version opens public repositories only." } else { "Check the address. For a private repository, enter a user name and an access token with read permission." });
     }
     if matches!(e.class(), git2::ErrorClass::Net | git2::ErrorClass::Http | git2::ErrorClass::Ssl | git2::ErrorClass::Os) {
         tracing::warn!(error = %crate::error::redact(m), "remote connection failed");
@@ -55,7 +55,10 @@ fn explain(app: &App, job: &Job, e: git2::Error, guard: &netguard::Guard) -> App
     a
 }
 
-pub async fn clone(app: &Shared, url: &str, creds: Creds) -> Result<Arc<Job>> {
+pub async fn clone(app: &Shared, url: &str, creds: Creds) -> Result<Arc<Job>> { clone_to(app, url, creds, None).await }
+
+/// With a folder given, only the history is stored there and no working files, to save room.
+pub async fn clone_to(app: &Shared, url: &str, creds: Creds, folder: Option<PathBuf>) -> Result<Arc<Job>> {
     if !app.cfg.allow_clone { return Err(AppError::denied("Cloning is switched off on this server.").hint("Set GTM_ALLOW_CLONE=true to allow it.")); }
     let r = netguard::check_url(&app.cfg, url)?;
     let guard = netguard::start(&app.cfg).await?;
@@ -64,10 +67,10 @@ pub async fn clone(app: &Shared, url: &str, creds: Creds) -> Result<Arc<Job>> {
     tokio::task::spawn_blocking(move || {
         let res = (|| {
             j.phase("Downloading objects", 0);
-            let dest = managed_dir(&a, &r.name);
+            let bare = folder.is_some(); let dest = folder.unwrap_or_else(|| managed_dir(&a, &r.name));
             let mut co = CheckoutBuilder::new();
             co.disable_filters(false);
-            let got = RepoBuilder::new().fetch_options(fetch_options(&a, &j, &creds, &r.host, &guard.url)).with_checkout(co).clone(&r.url, &dest);
+            let got = RepoBuilder::new().bare(bare).fetch_options(fetch_options(&a, &j, &creds, &r.host, &guard.url)).with_checkout(co).clone(&r.url, &dest);
             if let Err(e) = got { let _ = std::fs::remove_dir_all(&dest); return Err(explain(&a, &j, e, &guard)); }
             drop(got);
             let row = a.register_path(&dest, "cloned", Some(&r.name), Some(&r.url))?;
@@ -108,7 +111,7 @@ fn managed_dir(app: &App, name: &str) -> PathBuf {
     app.cfg.clones_dir().join(format!("{name}-{}", &crate::registry::random_id()[..6]))
 }
 
-fn safe_name(n: &str) -> String {
+pub fn safe_name(n: &str) -> String {
     let stem = Path::new(n).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
     let s: String = stem.chars().filter(|c| c.is_alphanumeric() || "-_. ".contains(*c)).take(60).collect();
     let s = s.trim_matches(['.', ' ']).to_string();
@@ -118,37 +121,74 @@ fn safe_name(n: &str) -> String {
 pub fn sample(app: &App) -> Result<RepoRow> {
     if let Some(r) = app.repos()?.into_iter().find(|r| r.source == "sample") { return Ok(r); }
     if !app.cfg.sample_bundle.is_file() { return Err(AppError::missing("The sample repository is not included in this installation.")); }
-    import_bundle(app, &app.cfg.sample_bundle, "Orrery (sample data)", "sample")
+    import_bundle(app, &app.cfg.sample_bundle, "Orrery (sample data)", "sample", None)
 }
 
-pub fn upload(app: &App, file: &Path, name: &str) -> Result<RepoRow> {
+pub fn upload(app: &App, file: &Path, name: &str) -> Result<RepoRow> { upload_to(app, file, name, None) }
+pub fn upload_to(app: &App, file: &Path, name: &str, folder: Option<PathBuf>) -> Result<RepoRow> {
     let mut magic = [0u8; 16];
     let n = std::fs::File::open(file)?.read(&mut magic)?;
-    if magic[..n].starts_with(b"PK\x03\x04") { return Err(inspect_zip(file)); }
+    if magic[..n].starts_with(b"PK\x03\x04") { return import_zip(app, file, &safe_name(name), folder); }
     if !magic[..n].starts_with(b"# v2 git bundle") && !magic[..n].starts_with(b"# v3 git bundle") {
         return Err(AppError::bad("This file is not a Git bundle.").hint("Create one with: git bundle create project.bundle --all"));
     }
-    import_bundle(app, file, &safe_name(name), "bundle")
+    import_bundle(app, file, &safe_name(name), "bundle", folder)
 }
 
-/// A source archive has no history. Say exactly what was found instead of inventing commits.
-fn inspect_zip(file: &Path) -> AppError {
-    let Ok(z) = std::fs::File::open(file).map_err(|_| ()).and_then(|f| zip::ZipArchive::new(f).map_err(|_| ())) else {
-        return AppError::bad("This ZIP file is damaged and could not be read.");
-    };
+/// Takes the history out of a ZIP that holds a project with its .git folder, or a bundle. Only commits, files and names are read: settings, hooks
+/// and links to other places are left behind, and nothing of the working files is unpacked.
+fn import_zip(app: &App, file: &Path, name: &str, folder: Option<PathBuf>) -> Result<RepoRow> {
+    let damaged = || AppError::bad("This ZIP file is damaged and could not be read.");
+    let mut z = std::fs::File::open(file).map_err(|_| ()).and_then(|f| zip::ZipArchive::new(f).map_err(|_| ())).map_err(|_| damaged())?;
     let files = z.file_names().filter(|n| !n.ends_with('/')).count();
-    let has_git = z.file_names().any(|n| n.starts_with(".git/") || n.contains("/.git/"));
-    if has_git {
-        AppError::bad(format!("This ZIP holds {files} files, including a .git folder with history."))
-            .hint("Unzip it into your mounted repositories folder, then choose Rescan. ZIP files are not unpacked here.")
-    } else {
-        AppError::bad(format!("This ZIP is a source snapshot: {files} files and no .git folder, so it has no commits, authors, branches or deleted files to show."))
-            .hint("Clone the project instead, or create a bundle from the original repository with: git bundle create project.bundle --all")
-    }
+    // The project's own .git, not the one of something inside it.
+    let head = z.file_names().filter(|n| *n == ".git/HEAD" || n.ends_with("/.git/HEAD")).min_by_key(|n| n.matches('/').count()).map(str::to_string);
+    let Some(head) = head else {
+        // Some people pack the bundle itself into a ZIP.
+        if let Some(b) = z.file_names().filter(|n| n.ends_with(".bundle")).min_by_key(|n| n.matches('/').count()).map(str::to_string) {
+            let tmp = app.cfg.tmp_dir().join(format!("{}.upload", crate::registry::random_id()));
+            let res = (|| {
+                let limit = app.cfg.max_clone_mb << 20;
+                let n = std::io::copy(&mut z.by_name(&b).map_err(|_| damaged())?.take(limit + 1), &mut std::fs::File::create(&tmp)?).map_err(|_| damaged())?;
+                if n > limit { return Err(AppError::bad(format!("The bundle in this ZIP is larger than the {} MB limit.", app.cfg.max_clone_mb))); }
+                let inner = b.rsplit('/').next().unwrap_or(name);
+                import_bundle(app, &tmp, &if folder.is_some() { name.to_string() } else { safe_name(inner) }, "bundle", folder)
+            })();
+            let _ = std::fs::remove_file(&tmp);
+            return res;
+        }
+        return Err(AppError::bad(format!("This ZIP is a source snapshot: {files} files and no .git folder, so it has no commits, authors, branches or deleted files to show."))
+            .hint("Clone the project instead, or create a bundle from the original repository with: git bundle create project.bundle --all"));
+    };
+    let root = &head[..head.len() - 4];
+    let dest = folder.unwrap_or_else(|| managed_dir(app, name));
+    let res = (|| {
+        Repository::init_bare(&dest)?;
+        let mut left = app.cfg.max_clone_mb << 20;
+        for i in 0..z.len() {
+            let mut f = z.by_index(i).map_err(|_| damaged())?;
+            let Some(rel) = f.name().strip_prefix(root).map(str::to_string) else { continue };
+            let wanted = rel == "HEAD" || rel == "packed-refs" || rel == "shallow" || rel.starts_with("refs/") || rel.starts_with("objects/pack/")
+                || rel.strip_prefix("objects/").is_some_and(|o| o.len() == 41 && o.as_bytes()[2] == b'/' && o.bytes().enumerate().all(|(i, b)| i == 2 || b.is_ascii_hexdigit()));
+            let plain = !rel.contains('\\') && rel.split('/').all(|p| !p.is_empty() && p != "." && p != ".." && !p.contains(':') && !p.contains('\0'));
+            if !wanted || !plain || f.is_dir() || f.is_symlink() { continue; }
+            let to = dest.join(&rel); std::fs::create_dir_all(to.parent().unwrap())?;
+            let n = std::io::copy(&mut f.by_ref().take(left + 1), &mut std::fs::File::create(&to)?).map_err(|_| damaged())?;
+            if n > left { return Err(AppError::bad(format!("The history in this ZIP is larger than the {} MB limit.", app.cfg.max_clone_mb))); }
+            left -= n;
+        }
+        let repo = Repository::open_bare(&dest)?;
+        if repo.references()?.flatten().filter_map(|r| r.peel_to_commit().ok()).next().is_none() && repo.head().is_err() {
+            return Err(AppError::bad("The .git folder in this ZIP has no commits that can be read.").hint("Create a bundle from the original repository with: git bundle create project.bundle --all"));
+        }
+        Ok(())
+    })();
+    if let Err(e) = res { let _ = std::fs::remove_dir_all(&dest); return Err(e); }
+    app.register_path(&dest, "bundle", Some(name), None)
 }
 
 /// Unpacks a Git bundle: a list of refs followed by a pack file.
-fn import_bundle(app: &App, file: &Path, name: &str, source: &str) -> Result<RepoRow> {
+fn import_bundle(app: &App, file: &Path, name: &str, source: &str, folder: Option<PathBuf>) -> Result<RepoRow> {
     let mut r = BufReader::new(std::fs::File::open(file)?);
     let broken = || AppError::bad("This bundle is damaged or uses an unsupported format.");
     let mut refs: Vec<(git2::Oid, String)> = vec![];
@@ -166,7 +206,7 @@ fn import_bundle(app: &App, file: &Path, name: &str, source: &str) -> Result<Rep
         let (o, n) = l.split_once(' ').ok_or_else(broken)?;
         refs.push((git2::Oid::from_str(o).map_err(|_| broken())?, n.to_string()));
     }
-    let dest = managed_dir(app, name);
+    let dest = folder.unwrap_or_else(|| managed_dir(app, name));
     let res = (|| {
         let repo = Repository::init_bare(&dest)?;
         {
