@@ -31,7 +31,6 @@
 <img src="https://img.shields.io/badge/Playwright-2EAD33?style=for-the-badge&logo=playwright&logoColor=white" alt="Playwright"/>
 <img src="https://img.shields.io/badge/Vitest-5-6E9F18?style=for-the-badge&logo=vitest&logoColor=white" alt="Vitest 5"/>
 
-<br/><br/>
 
 ### [🌐 Open the live site](https://gittimemachine.vercel.app)
 
