@@ -1,0 +1,40 @@
+{
+  "name": "gittimemachine-web",
+  "version": "2.3.1",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@fontsource-variable/geologica": "^5.3.1",
+    "@fontsource/commit-mono": "^5.3.1",
+    "@remotion/player": "4.0.551",
+    "@remotion/web-renderer": "^4.0.551",
+    "@tanstack/react-query": "^5.108.9",
+    "@tanstack/react-virtual": "^3.15.4",
+    "d3-hierarchy": "^3.1.3",
+    "gsap": "^3.15.1",
+    "highlight.js": "^11.13.0",
+    "lucide-react": "^1.96.0",
+    "motion": "^15.0.3",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "remotion": "4.0.551",
+    "three": "^0.188.0"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "^4.3.5",
+    "@types/d3-hierarchy": "^3.1.7",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@types/three": "^0.188.0",
+    "@vitejs/plugin-react": "^6.4.0",
+    "tailwindcss": "^4.3.5",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.6",
+    "vitest": "^5.1.2"
+  }
+}

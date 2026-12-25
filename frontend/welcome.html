@@ -1,0 +1,194 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>GitTimeMachine</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="description" content="Travel through the history of any Git repository in 3D, replay how the code grew, and bring deleted files back. Runs in Docker on your own computer.">
+<meta name="theme-color" content="#07090d">
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<script src="/welcome/ready.js"></script>
+<script type="module" src="/src/welcome/site.js"></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<canvas id="field" aria-hidden="true"></canvas>
+<div class="axis" id="axis" aria-hidden="true"></div>
+
+<svg hidden aria-hidden="true">
+  <symbol id="i-back" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.700L3 8M3 3v5h5M12 7v5l3.500 2"/></symbol>
+  <symbol id="i-prev" viewBox="0 0 24 24"><path d="m15 18-6-6 6-6"/></symbol>
+  <symbol id="i-next" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></symbol>
+  <symbol id="i-trash" viewBox="0 0 24 24"><path d="M3 6h18M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2M19 6l-1 14a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1L5 6"/></symbol>
+  <symbol id="i-play" viewBox="0 0 24 24"><path d="M7 4.500v15l12-7.500z"/></symbol>
+  <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.900 4.900l1.400 1.400M17.700 17.700l1.400 1.400M2 12h2M20 12h2M4.900 19.100l1.400-1.400M17.700 6.300l1.400-1.400"/></symbol>
+  <symbol id="i-moon" viewBox="0 0 24 24"><path d="M20.500 14.500A8.500 8.500 0 0 1 9.500 3.500a8.500 8.500 0 1 0 11 11z"/></symbol>
+</svg>
+
+<header class="bar" id="bar">
+  <a class="brand" href="#travel"><img src="/icon.svg" alt="" width="30" height="30"><span>GitTimeMachine</span></a>
+  <nav aria-label="Sections"><a href="#file">Files</a><a href="#shapes">Shapes</a><a href="#graph">3D graph</a><a href="#recover">Recovery</a><a href="#screens">Screens</a><a href="#safe">Safety</a><a href="#yours">Yours</a></nav>
+  <a class="go" href="/repositories" data-app>Open the app</a>
+  <span class="track" id="track" aria-hidden="true"></span>
+</header>
+
+<main id="main">
+<section class="flight" id="travel" data-ground="#07090d" aria-labelledby="title">
+  <div class="pin" id="pin">
+    <div class="title" id="opening">
+      <h1 id="title"><span>Go back to</span> <span>any moment</span></h1>
+      <p>GitTimeMachine turns a Git repository into a place you can travel through. See every commit in 3D, watch the code grow, and bring deleted files back.</p>
+      <div class="acts">
+        <button class="btn cyan" id="depart" type="button"><svg aria-hidden="true"><use href="#i-back"/></svg><span>Travel to 2005</span></button>
+        <a class="btn glass" href="/repositories" data-app><span>Open your repositories</span></a>
+      </div>
+    </div>
+
+    <div class="first" id="first">
+      <span class="spark" id="spark" aria-hidden="true"></span>
+      <div class="words">
+        <p class="when">7 April 2005</p>
+        <h2>The first commit of Git</h2>
+        <p class="msg">Initial revision of "git", the information manager from hell</p>
+        <p>Eleven files, by Linus Torvalds. It took you a few seconds to get here. Your own repository goes back to its first commit just as easily.</p>
+      </div>
+    </div>
+
+    <div class="hud" id="hud">
+      <p class="date" id="date">24 December 2026</p>
+      <p class="note"><code id="note-id"></code> <span id="note-text"></span></p>
+      <div class="ruler">
+        <div class="years" id="years" aria-hidden="true"></div>
+        <input id="when" type="range" min="0" max="1000" value="1000" step="1" aria-label="Travel through 21 years of Git's history">
+      </div>
+      <p class="fine">Every point is a real commit from Git's own repository. All 83,404 are here, and each ring is a release.</p>
+    </div>
+    <span class="iris" id="iris" aria-hidden="true"></span>
+  </div>
+</section>
+
+<section class="file" id="file" data-ground="#4fd6ea" data-ink="dark" aria-labelledby="h-file">
+  <div class="wrap">
+    <div class="intro">
+      <h2 id="h-file">Pull a file back through its life</h2>
+      <p>Every version anyone ever committed is still in the repository. Drag, and the code and what it drew go back together.</p>
+    </div>
+    <div class="scope"><canvas id="drawn" role="img" aria-label="What this version of the file draws"></canvas></div>
+    <div class="code" id="code" tabindex="0" role="region" aria-label="viewer.js"></div>
+    <div class="life">
+      <p class="who" aria-live="polite"><strong id="v-date"></strong> <span id="v-text"></span></p>
+      <div class="rail" id="rail"><input id="version" type="range" min="0" max="3" step="0.001" value="3" aria-label="Version of viewer.js"><div class="stops" id="stops"></div></div>
+      <p class="fine">viewer.js from Orrery, the invented sample project that comes with the app.</p>
+    </div>
+  </div>
+</section>
+
+<section class="shapes" id="shapes" data-ground="#07090d" aria-label="One history, three shapes">
+  <article data-shape="1">
+    <h2>One history as a clock</h2>
+    <p>Here are Git's commits again, by the hour they were written. The oldest are in the middle, midnight is at the bottom.</p>
+    <p class="fact"><b>9,931</b> commits, about one in eight, were written between midnight and six in the morning.</p>
+  </article>
+  <article data-shape="2">
+    <h2>As a skyline</h2>
+    <p>Each row is a year and each tower a week. You can see the rush before a release and the quiet after it.</p>
+    <p class="fact"><b>207</b> commits make the tallest tower, in the middle of January 2007.</p>
+  </article>
+  <article data-shape="3">
+    <h2>As a road winding out</h2>
+    <p>One turn is one year, from the first commit on top to the present at the rim. The app's 3D view winds your history the same way, with every branch and merge drawn in.</p>
+    <p class="fact"><b>21,625</b> of these commits are merges. They are the violet ones.</p>
+  </article>
+</section>
+
+<section class="graph" id="graph" data-ground="#0b0e11" aria-labelledby="h-graph">
+  <div class="stage" id="stage"><canvas id="live" aria-label="3D commit graph. Drag to turn it, choose a ball to see its commit." role="img"></canvas><div class="names" id="names" aria-hidden="true"></div></div>
+  <div class="over">
+    <h2 id="h-graph">Take hold of it</h2>
+    <p>This is the app's own 3D graph, running in this page. Drag to turn it. Choose a ball to light up everything that led to it and everything that came of it.</p>
+  </div>
+  <div class="card" id="card" aria-live="polite" hidden><p class="sum" id="c-text"></p><p class="meta" id="c-meta"></p><p class="count" id="c-count"></p></div>
+  <div class="tools" id="tools">
+    <div class="seg" role="group" aria-label="Repository"><button type="button" data-repo="orrery" aria-pressed="true">Sample, 38 commits</button><button type="button" data-repo="ripgrep" aria-pressed="false">ripgrep, 2,422 commits</button></div>
+    <div class="seg" role="group" aria-label="Layout"><button type="button" data-layout="orbit" aria-pressed="true">Orbit</button><button type="button" data-layout="clusters" aria-pressed="false">Clusters</button><button type="button" data-layout="rope" aria-pressed="false">Timeline</button></div>
+    <button class="btn glass small" id="grow" type="button"><svg aria-hidden="true"><use href="#i-play"/></svg>Grow it from the first commit</button>
+  </div>
+</section>
+
+<section class="recover" id="recover" data-ground="#8b95ff" data-ink="dark" aria-labelledby="h-recover">
+  <canvas id="fall" aria-hidden="true"></canvas>
+  <pre class="hush" id="lost-text"></pre>
+  <div class="wrap">
+    <h2 id="h-recover">Somebody deleted this file</h2>
+    <p id="r-text" aria-live="polite"></p>
+    <div class="acts">
+      <button class="btn ink" id="bring" type="button"><svg aria-hidden="true"><use id="bring-icon" href="#i-back"/></svg><span>Bring it back</span></button>
+      <label class="wind"><span class="hush">Rewind the deletion</span><input id="wind" type="range" min="0" max="1000" value="0"></label>
+    </div>
+  </div>
+</section>
+
+<section class="screens" id="screens" data-ground="#eff1f3" data-ink="dark" aria-labelledby="h-screens">
+  <div class="wrap">
+    <div class="head">
+      <div><h2 id="h-screens">Look around inside</h2><p id="caption" aria-live="polite"></p></div>
+      <div class="acts">
+        <button class="btn line small" id="theme" type="button" aria-pressed="false"><svg aria-hidden="true"><use id="theme-icon" href="#i-moon"/></svg><span id="theme-text">Dark theme</span></button>
+        <button class="round" id="prev" type="button" aria-label="Previous screen"><svg aria-hidden="true"><use href="#i-prev"/></svg></button>
+        <button class="round" id="next" type="button" aria-label="Next screen"><svg aria-hidden="true"><use href="#i-next"/></svg></button>
+      </div>
+    </div>
+    <div class="stack" id="stack" role="group" aria-label="Screens of the app"></div>
+  </div>
+</section>
+
+<section class="safe" id="safe" data-ground="#e8b865" data-ink="dark" aria-labelledby="h-safe">
+  <div class="wrap">
+    <h2 id="h-safe">Things it will never run</h2>
+    <ul class="never" id="never">
+      <li><code>git reset --hard</code><span>Your uncommitted work stays where it is.</span></li>
+      <li><code>git push</code><span>It has no way to push anything anywhere.</span></li>
+      <li><code>git clean -fd</code><span>No file of yours is deleted.</span></li>
+      <li><code>.git/hooks/*</code><span>Scripts inside a repository stay asleep.</span></li>
+    </ul>
+    <div class="facts">
+      <p><strong>It only reads.</strong> By default, Docker mounts your projects folder read-only. Recovered files go to a folder of their own, and each one is checked against Git's checksum.</p>
+      <p><strong>It stays with you.</strong> By default it answers on your own computer only. There is no account and no telemetry.</p>
+      <p><strong>It forgets passwords.</strong> A token for a private clone is used once, kept in memory and then dropped.</p>
+    </div>
+  </div>
+</section>
+
+<section class="yours" id="yours" data-ground="#15181c" aria-labelledby="h-yours">
+  <div class="wrap">
+    <div class="head"><div><h2 id="h-yours">Now travel through yours</h2><p id="y-text">Clone a public repository, import a bundle, or point the app at your projects folder.</p></div>
+      <a class="btn cyan" href="/repositories" data-app><span>Open your repositories</span></a></div>
+    <ul class="repos" id="repos"></ul>
+  </div>
+</section>
+
+<section class="ask" id="questions" data-ground="#15181c" aria-labelledby="h-ask">
+  <div class="wrap">
+    <h2 id="h-ask">Questions</h2>
+    <div>
+      <details><summary>Can it break my repository?</summary><p>It never writes to branches, tags, commits or the index. By default it can't write to your files at all, because it mounts the folder read-only. Writing a recovered file back into a project is off until you turn it on yourself.</p></details>
+      <details><summary>Does it work with private repositories?</summary><p>Yes. Repositories already on your computer need no password. To clone a private one over HTTPS, paste a token. It has been tested against a local Git server, not yet against private repositories on GitHub or GitLab.</p></details>
+      <details><summary>Which deleted files can it find?</summary><p>Any file that was committed and that a branch or tag still leads to. A file that was never committed isn't in Git, so it can't be found.</p></details>
+      <details><summary>How large may a repository be?</summary><p>It has been tried with repositories of more than 21,000 commits. Long histories open in the 3D view folded into periods, which you can unfold.</p></details>
+      <details><summary>Does it need the internet?</summary><p>For the first build, and for cloning or fetching from a server. Exploring works offline.</p></details>
+    </div>
+  </div>
+</section>
+</main>
+
+<footer id="end" data-ground="#07090d">
+  <p class="hush">GitTimeMachine</p>
+  <div class="wrap">
+    <button class="btn cyan" id="today" type="button"><svg aria-hidden="true"><use href="#i-back"/></svg><span>Back to the start</span></button>
+    <p>The name above is written with Git's 83,404 commits, oldest on the left.</p>
+    <a class="btn glass" href="/repositories" data-app><span>Open the app</span></a>
+  </div>
+</footer>
+
+</body>
+</html>

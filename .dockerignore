@@ -1,0 +1,10 @@
+**/node_modules
+**/dist
+**/target
+.git
+.env
+repos
+recovered
+e2e
+docs
+_to_delete

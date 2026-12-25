@@ -1,0 +1,40 @@
+name: gittimemachine
+
+services:
+  app:
+    build: .
+    image: gittimemachine:2.3.1
+    # Published on this computer only. See docs/CONFIGURATION.md before changing the address.
+    ports:
+      - "${GTM_LISTEN_ADDRESS:-127.0.0.1}:${GTM_PORT:-8083}:8083"
+    environment:
+      GTM_UID: ${GTM_UID:-1000}
+      GTM_GID: ${GTM_GID:-1000}
+      GTM_ALLOW_WORKTREE_RESTORE: ${GTM_ALLOW_WORKTREE_RESTORE:-false}
+      GTM_ALLOW_CLONE: ${GTM_ALLOW_CLONE:-true}
+      GTM_TRUSTED_GIT_HOSTS: ${GTM_TRUSTED_GIT_HOSTS:-}
+      GTM_ALLOWED_HOSTS: ${GTM_ALLOWED_HOSTS:-localhost,127.0.0.1,[::1]}
+      GTM_UPSTREAM_PROXY: ${GTM_UPSTREAM_PROXY:-}
+      GTM_MAX_CLONE_MB: ${GTM_MAX_CLONE_MB:-2048}
+      GTM_MAX_UPLOAD_MB: ${GTM_MAX_UPLOAD_MB:-512}
+      GTM_MAX_RECOVER_MB: ${GTM_MAX_RECOVER_MB:-256}
+      GTM_RATE_LIMIT_PER_10S: ${GTM_RATE_LIMIT_PER_10S:-600}
+      GTM_LOG: ${GTM_LOG:-info}
+      TZ: ${TZ:-UTC}
+    volumes:
+      - "${GTM_REPOS_DIR:-./repos}:/repos:${GTM_REPOS_MODE:-ro}"
+      - "${GTM_RECOVERED_DIR:-./recovered}:/recovered"
+      - data:/data
+    restart: unless-stopped
+    stop_grace_period: 15s
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop: [ALL]
+    # Used once at start to own /data and /recovered and to switch to the unprivileged user.
+    cap_add: [CHOWN, DAC_OVERRIDE, SETGID, SETUID]
+    security_opt:
+      - no-new-privileges:true
+
+volumes:
+  data:
